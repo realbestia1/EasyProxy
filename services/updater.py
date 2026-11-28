@@ -183,6 +183,7 @@ taskkill /f /im tor.exe >nul 2>&1
 taskkill /f /im torclient.exe >nul 2>&1
 taskkill /f /im wireproxy.exe >nul 2>&1
 taskkill /f /im lyrebird.exe >nul 2>&1
+taskkill /f /im cloudflared.exe >nul 2>&1
 
 if exist "!DIR!EasyProxy.exe" (
     move /y "!DIR!EasyProxy.exe" "!DIR!EasyProxy.exe.old" >nul 2>&1

@@ -77,6 +77,20 @@ RUN set -eux; \
     rm -f /tmp/wireproxy.tar.gz /tmp/wireproxy.checksums; \
     mkdir -p /etc/wireguard
 
+# Pre-installed cloudflared binary for instant Quick/Named tunnels (SHA256-verified).
+ARG CLOUDFLARED_VERSION=2026.11.2
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+        amd64) cf_asset="cloudflared-linux-amd64"; cf_sha="56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf" ;; \
+        arm64) cf_asset="cloudflared-linux-arm64"; cf_sha="04a7b7f08bce85d56b26ffe1fdbfbb21a074495a363d16f0783c40e25b5c5281" ;; \
+        armhf) cf_asset="cloudflared-linux-armhf"; cf_sha="ab8dda127892266ef25d9787ea43be2314832204e2e32272901ae36010454684" ;; \
+        *) echo "Unsupported architecture for cloudflared: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fL "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${cf_asset}" -o /usr/local/bin/cloudflared; \
+    printf '%s  /usr/local/bin/cloudflared\n' "$cf_sha" | sha256sum -c -; \
+    chmod +x /usr/local/bin/cloudflared
+
 # 2. EasyProxy Dependencies
 WORKDIR /app
 COPY requirements.txt .

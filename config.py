@@ -45,7 +45,7 @@ _SOCKET_CHECK_EXECUTOR = ThreadPoolExecutor(
 )
 
 
-APP_VERSION = "2.14.40"
+APP_VERSION = "2.14.41"
 
 
 def get_extractor_proxies(extractor_name: str) -> list:
@@ -1154,6 +1154,8 @@ def get_system_stats():
             return "wgx"
         if "warp" in value:
             return "warp"
+        if "cloudflared" in value:
+            return "cloudflared"
         return "other"
 
     def _process_snapshot(process, role: str, memory_info) -> dict:

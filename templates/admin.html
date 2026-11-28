@@ -204,7 +204,7 @@
         }
         .row { display: flex; align-items: center; gap: 12px; margin-bottom: 0.75rem; flex-wrap: wrap; }
         label { min-width: 140px; font-size: 0.85rem; color: var(--text-secondary); font-weight: 500; }
-        input[type="text"], input[type="number"], select, textarea {
+        input[type="text"], input[type="password"], input[type="number"], select, textarea {
             flex: 1; min-width: 200px; padding: 10px 14px; border-radius: 10px;
             border: 1px solid var(--border-primary); background: var(--bg-tertiary);
             color: var(--text-primary); font-size: 0.85rem; font-family: 'Inter', sans-serif;
@@ -283,6 +283,55 @@
         .warp-off-chip.off {
             background: var(--surface); border-color: var(--border-primary);
             color: var(--text-muted);
+        }
+        .tunnel-warning {
+            display: none;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 10px 14px;
+            margin-bottom: 12px;
+            border-radius: 10px;
+            background: rgba(245, 158, 11, 0.12);
+            border: 1px solid rgba(245, 158, 11, 0.45);
+            color: #fde68a;
+            font-size: 0.8rem;
+            line-height: 1.45;
+        }
+        .tunnel-warning.show { display: flex; }
+        .tunnel-url-box {
+            display: none;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding: 10px 14px;
+            margin-top: 10px;
+            border-radius: 10px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-primary);
+        }
+        .tunnel-url-box.show { display: flex; }
+        .tunnel-url-code {
+            flex: 1;
+            min-width: 200px;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 0.82rem;
+            color: var(--accent-success);
+            word-break: break-all;
+        }
+        .tunnel-logs {
+            display: none;
+            margin-top: 10px;
+            padding: 12px;
+            max-height: 220px;
+            overflow: auto;
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.45);
+            border: 1px solid var(--border-primary);
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+            white-space: pre-wrap;
+            word-break: break-word;
         }
         .toast {
             position: fixed; bottom: 24px; right: 24px;
@@ -441,6 +490,61 @@
             <div class="row">
                 <input type="text" id="global-proxy" placeholder="socks5://user:pass@host:1080, http://proxy:8080" onchange="saveField('global_proxies', this.value.split(',').map(s => s.trim()).filter(Boolean))">
             </div>
+        </div>
+
+        <!-- Cloudflare Tunnel -->
+        <div class="card card-wide" id="tunnel-card">
+            <h2>
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M2 12h10"/><path d="M12 2c2.8 3 4 6.4 4 10"/><path d="M16 4h6v6"/><path d="M22 4l-7 7"/></svg>
+                </span>
+                Cloudflare Tunnel (Remote Access)
+                <span id="tunnel-badge" class="badge badge-off">OFF</span>
+                <span id="tunnel-binary-hint" style="font-size:0.7rem;color:var(--text-muted);font-weight:400;margin-left:auto"></span>
+            </h2>
+            <div id="tunnel-warning" class="tunnel-warning" role="alert">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:18px;height:18px;flex-shrink:0;margin-top:1px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span id="tunnel-warning-text"></span>
+            </div>
+            <p class="help-text">Expose EasyProxy outside your home network via <code>cloudflared</code>. Quick Tunnel creates an ephemeral HTTPS URL with no domain or Cloudflare account; Named Tunnel uses a Cloudflare token or local <code>config.yml</code> for a fixed domain.</p>
+            <div class="row">
+                <label for="tunnel-mode">Mode</label>
+                <select id="tunnel-mode" aria-label="Tunnel mode" onchange="onTunnelModeChange()">
+                    <option value="quick">Quick Tunnel (No domain / *.trycloudflare.com)</option>
+                    <option value="named">Named Tunnel (Custom domain / Token or config.yml)</option>
+                </select>
+                <select id="tunnel-protocol" aria-label="Tunnel transport protocol" style="max-width:170px" onchange="saveTunnelConfig(false)">
+                    <option value="http2">HTTP/2 (Default)</option>
+                    <option value="quic">QUIC</option>
+                    <option value="auto">Auto</option>
+                </select>
+                <button type="button" id="tunnel-toggle-btn" class="btn btn-primary btn-sm" onclick="toggleTunnel()">Start Tunnel</button>
+                <button type="button" id="tunnel-logs-btn" class="btn btn-sm" style="background:var(--surface);border:1px solid var(--border-primary);color:var(--text-secondary)" onclick="toggleTunnelLogs()">Logs</button>
+            </div>
+            <div id="tunnel-named-fields" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border-primary)">
+                <div class="row">
+                    <label for="tunnel-token">Tunnel Token</label>
+                    <input type="password" id="tunnel-token" autocomplete="off" placeholder="Cloudflare Zero Trust connector token (optional if using config.yml)">
+                    <button type="button" id="tunnel-clear-token-btn" class="btn btn-danger btn-sm" style="display:none" onclick="clearTunnelToken()">Clear</button>
+                </div>
+                <div class="row">
+                    <label for="tunnel-config-path">Config Path</label>
+                    <input type="text" id="tunnel-config-path" placeholder="Optional local config.yml path (e.g. /data/cloudflared/config.yml)">
+                </div>
+                <div class="row">
+                    <label for="tunnel-hostname">Public Hostname</label>
+                    <input type="text" id="tunnel-hostname" placeholder="Optional fixed domain to display (e.g. proxy.example.com)">
+                    <button type="button" class="btn btn-primary btn-sm" onclick="saveTunnelConfig(true)">Save Named Settings</button>
+                </div>
+            </div>
+            <div id="tunnel-url-box" class="tunnel-url-box">
+                <span style="font-size:0.75rem;color:var(--text-secondary);font-weight:600">Public URL</span>
+                <code id="tunnel-url" class="tunnel-url-code"></code>
+                <button type="button" id="tunnel-copy-btn" class="btn btn-primary btn-sm" onclick="copyTunnelUrl()">Copy URL</button>
+                <a id="tunnel-open-link" class="btn btn-sm" style="background:var(--surface);border:1px solid var(--border-primary);color:var(--text-primary);text-decoration:none" href="#" target="_blank" rel="noopener noreferrer">Open</a>
+            </div>
+            <div id="tunnel-error" class="status disconnected" style="display:none;margin-top:8px" role="status"></div>
+            <pre id="tunnel-logs" class="tunnel-logs"></pre>
         </div>
 
         <!-- Per-Extractor Proxies -->
@@ -1382,12 +1486,231 @@ async function removeProxyExcludeDomain(domain) {
     renderProxyExcludeDomains();
 }
 
+let tunnelState = { running: false };
+let tunnelBusy = false;
+
+function renderTunnelState(t) {
+    if (!t) return;
+    tunnelState = t;
+    const badge = document.getElementById('tunnel-badge');
+    const btn = document.getElementById('tunnel-toggle-btn');
+    const modeEl = document.getElementById('tunnel-mode');
+    const protoEl = document.getElementById('tunnel-protocol');
+    const namedEl = document.getElementById('tunnel-named-fields');
+    const tokenEl = document.getElementById('tunnel-token');
+    const clearBtn = document.getElementById('tunnel-clear-token-btn');
+    const cfgEl = document.getElementById('tunnel-config-path');
+    const hostEl = document.getElementById('tunnel-hostname');
+    const warnEl = document.getElementById('tunnel-warning');
+    const warnTextEl = document.getElementById('tunnel-warning-text');
+    const urlBox = document.getElementById('tunnel-url-box');
+    const urlEl = document.getElementById('tunnel-url');
+    const copyBtn = document.getElementById('tunnel-copy-btn');
+    const openLink = document.getElementById('tunnel-open-link');
+    const errEl = document.getElementById('tunnel-error');
+    const binHint = document.getElementById('tunnel-binary-hint');
+
+    if (t.running) {
+        badge.textContent = 'CONNECTED';
+        badge.className = 'badge badge-on';
+    } else if (t.phase === 'error') {
+        badge.textContent = 'ERROR';
+        badge.className = 'badge badge-off';
+    } else {
+        badge.textContent = 'OFF';
+        badge.className = 'badge badge-off';
+    }
+
+    binHint.textContent = t.binary_installed
+        ? ('cloudflared (' + (t.binary_source || 'ready') + ')' + (t.pid ? ' · pid ' + t.pid : ''))
+        : 'cloudflared will download on first start';
+
+    if (t.warning) {
+        warnTextEl.textContent = t.warning;
+        warnEl.classList.add('show');
+    } else {
+        warnEl.classList.remove('show');
+    }
+
+    if (document.activeElement !== modeEl) modeEl.value = t.mode || 'quick';
+    if (document.activeElement !== protoEl) protoEl.value = t.protocol || 'http2';
+    namedEl.style.display = (modeEl.value === 'named') ? 'block' : 'none';
+
+    if (document.activeElement !== tokenEl) {
+        tokenEl.placeholder = t.token_configured
+            ? 'Token saved (enter new token to replace)'
+            : 'Cloudflare Zero Trust connector token (optional if using config.yml)';
+    }
+    clearBtn.style.display = t.token_configured ? 'inline-flex' : 'none';
+    if (document.activeElement !== cfgEl) cfgEl.value = t.config_path || '';
+    if (document.activeElement !== hostEl) hostEl.value = t.hostname || '';
+
+    if (!tunnelBusy) {
+        btn.disabled = false;
+        btn.textContent = t.running ? 'Stop Tunnel' : 'Start Tunnel';
+        btn.className = 'btn btn-sm ' + (t.running ? 'btn-danger' : 'btn-primary');
+    }
+
+    if (t.running && t.public_url) {
+        urlEl.textContent = t.public_url;
+        const safeHref = /^https?:\/\//i.test(t.public_url) ? t.public_url : '#';
+        openLink.href = safeHref;
+        openLink.style.display = safeHref === '#' ? 'none' : 'inline-flex';
+        copyBtn.style.display = 'inline-flex';
+        urlBox.classList.add('show');
+    } else if (t.running) {
+        urlEl.textContent = 'Connected (Named Tunnel — configure Hostname above to display URL)';
+        openLink.style.display = 'none';
+        copyBtn.style.display = 'none';
+        urlBox.classList.add('show');
+    } else {
+        urlBox.classList.remove('show');
+    }
+
+    if (t.last_error) {
+        errEl.textContent = t.last_error;
+        errEl.style.display = 'block';
+    } else {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+    }
+}
+
+function onTunnelModeChange() {
+    const mode = document.getElementById('tunnel-mode').value;
+    document.getElementById('tunnel-named-fields').style.display = mode === 'named' ? 'block' : 'none';
+    saveTunnelConfig(false);
+}
+
+async function refreshTunnelStatus() {
+    try {
+        const resp = await fetch(withAdminQuery('/api/admin/tunnel/status'));
+        if (resp.ok) renderTunnelState(await resp.json());
+    } catch (e) {
+        // Silently ignore background poll errors
+    }
+}
+
+async function saveTunnelConfig(showSuccess) {
+    const payload = {
+        mode: document.getElementById('tunnel-mode').value,
+        protocol: document.getElementById('tunnel-protocol').value,
+        config_path: document.getElementById('tunnel-config-path').value.trim(),
+        hostname: document.getElementById('tunnel-hostname').value.trim(),
+    };
+    const tokenVal = document.getElementById('tunnel-token').value.trim();
+    if (tokenVal) payload.token = tokenVal;
+
+    try {
+        const resp = await fetch(withAdminQuery('/api/admin/tunnel/config'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+            toast(data.error || 'Failed to save tunnel config', 'error');
+            return false;
+        }
+        if (tokenVal) document.getElementById('tunnel-token').value = '';
+        renderTunnelState(data.tunnel);
+        if (showSuccess) toast('Tunnel settings saved' + (tunnelState.running ? ' (restart tunnel to apply)' : ''));
+        return true;
+    } catch (e) {
+        toast('Tunnel config error: ' + e.message, 'error');
+        return false;
+    }
+}
+
+async function clearTunnelToken() {
+    try {
+        const resp = await fetch(withAdminQuery('/api/admin/tunnel/config'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: '' }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) { toast(data.error || 'Failed to clear token', 'error'); return; }
+        document.getElementById('tunnel-token').value = '';
+        renderTunnelState(data.tunnel);
+        toast('Tunnel token cleared');
+    } catch (e) {
+        toast('Error: ' + e.message, 'error');
+    }
+}
+
+async function toggleTunnel() {
+    if (tunnelBusy) return;
+    const btn = document.getElementById('tunnel-toggle-btn');
+    const stopping = Boolean(tunnelState.running);
+
+    if (!stopping && document.getElementById('tunnel-mode').value === 'named') {
+        const saved = await saveTunnelConfig(false);
+        if (!saved) return;
+    }
+
+    tunnelBusy = true;
+    btn.disabled = true;
+    btn.textContent = stopping ? 'Stopping...' : (tunnelState.binary_installed ? 'Starting...' : 'Downloading & starting...');
+    try {
+        const endpoint = stopping ? '/api/admin/tunnel/stop' : '/api/admin/tunnel/start';
+        const resp = await fetch(withAdminQuery(endpoint), { method: 'POST' });
+        const data = await resp.json();
+        if (data.tunnel) renderTunnelState(data.tunnel);
+        if (!resp.ok) {
+            toast(data.error || 'Tunnel action failed', 'error');
+        } else {
+            toast(stopping ? 'Cloudflare Tunnel stopped' : 'Cloudflare Tunnel connected');
+        }
+    } catch (e) {
+        toast('Tunnel error: ' + e.message, 'error');
+    } finally {
+        tunnelBusy = false;
+        renderTunnelState(tunnelState);
+    }
+}
+
+async function copyTunnelUrl() {
+    const url = tunnelState.public_url || '';
+    if (!url) return;
+    try {
+        await navigator.clipboard.writeText(url);
+        toast('Tunnel URL copied');
+    } catch (e) {
+        const tmp = document.createElement('textarea');
+        tmp.value = url;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+        toast('Tunnel URL copied');
+    }
+}
+
+async function toggleTunnelLogs() {
+    const el = document.getElementById('tunnel-logs');
+    if (el.style.display === 'block') {
+        el.style.display = 'none';
+        return;
+    }
+    try {
+        const resp = await fetch(withAdminQuery('/api/admin/tunnel/logs'));
+        const data = await resp.json();
+        el.textContent = (data.logs && data.logs.trim()) ? data.logs : 'No cloudflared log output yet.';
+        el.style.display = 'block';
+    } catch (e) {
+        toast('Failed to load tunnel logs', 'error');
+    }
+}
+
 loadConfig();
+refreshTunnelStatus();
 initSpeedtest();
 initExtractorTests();
 
 // Poll system resources every 5 seconds
 setInterval(async () => {
+    refreshTunnelStatus();
     const url = withAdminQuery('/api/admin/config');
     try {
         const resp = await fetch(url);

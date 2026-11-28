@@ -91,6 +91,11 @@ DEFAULT_CONFIG = {
     "proxy_test_timeout": 10,
     "proxy_test_concurrency": None,
     "log_level": "WARNING",
+    "cloudflared_mode": "quick",
+    "cloudflared_token": "",
+    "cloudflared_config_path": "",
+    "cloudflared_hostname": "",
+    "cloudflared_protocol": "http2",
 }
 
 _lock = threading.RLock()

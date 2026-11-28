@@ -662,6 +662,7 @@ class HLSProxyPagesMixin:
     @admin_guard
     async def handle_admin_api_get(self, request):
         config = config_store.get_all()
+        config["cloudflared_token_configured"] = bool(config.pop("cloudflared_token", ""))
         config["api_password_configured"] = bool(API_PASSWORD)
         config["admin_password_configured"] = bool(ADMIN_PASSWORD)
         raw_home_env = os.environ.get("DISABLE_HOME_PAGE")
