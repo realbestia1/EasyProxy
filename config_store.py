@@ -96,6 +96,7 @@ DEFAULT_CONFIG = {
     "cloudflared_config_path": "",
     "cloudflared_hostname": "",
     "cloudflared_protocol": "http2",
+    "cloudflared_auto_start": False,
 }
 
 _lock = threading.RLock()

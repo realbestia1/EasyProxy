@@ -521,6 +521,12 @@
                 <button type="button" id="tunnel-toggle-btn" class="btn btn-primary btn-sm" onclick="toggleTunnel()">Start Tunnel</button>
                 <button type="button" id="tunnel-logs-btn" class="btn btn-sm" style="background:var(--surface);border:1px solid var(--border-primary);color:var(--text-secondary)" onclick="toggleTunnelLogs()">Logs</button>
             </div>
+            <div class="row">
+                <label for="tunnel-autostart-btn">Auto-start on boot</label>
+                <button type="button" id="tunnel-autostart-btn" class="toggle" role="switch" aria-checked="false" aria-label="Auto-start tunnel on EasyProxy boot" style="border:0;padding:0" onclick="toggleTunnelAutoStart()"></button>
+                <span id="tunnel-autostart-label" class="badge badge-off">OFF</span>
+                <span class="help-text" style="margin:0">Automatically starts the tunnel when EasyProxy boots or redeploys (kept stopped if you manually click Stop).</span>
+            </div>
             <div id="tunnel-named-fields" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border-primary)">
                 <div class="row">
                     <label for="tunnel-token">Tunnel Token</label>
@@ -1545,6 +1551,14 @@ function renderTunnelState(t) {
     if (document.activeElement !== cfgEl) cfgEl.value = t.config_path || '';
     if (document.activeElement !== hostEl) hostEl.value = t.hostname || '';
 
+    const autoBtn = document.getElementById('tunnel-autostart-btn');
+    const autoLabel = document.getElementById('tunnel-autostart-label');
+    const autoOn = Boolean(t.auto_start);
+    autoBtn.classList.toggle('active', autoOn);
+    autoBtn.setAttribute('aria-checked', String(autoOn));
+    autoLabel.textContent = autoOn ? 'ON' : 'OFF';
+    autoLabel.className = 'badge ' + (autoOn ? 'badge-on' : 'badge-off');
+
     if (!tunnelBusy) {
         btn.disabled = false;
         btn.textContent = t.running ? 'Stop Tunnel' : 'Start Tunnel';
@@ -1667,6 +1681,31 @@ async function toggleTunnel() {
     } finally {
         tunnelBusy = false;
         renderTunnelState(tunnelState);
+    }
+}
+
+async function toggleTunnelAutoStart() {
+    const btn = document.getElementById('tunnel-autostart-btn');
+    if (btn.disabled) return;
+    const nextVal = !Boolean(tunnelState.auto_start);
+    btn.disabled = true;
+    try {
+        const resp = await fetch(withAdminQuery('/api/admin/tunnel/config'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ auto_start: nextVal }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+            toast(data.error || 'Failed to update auto-start', 'error');
+            return;
+        }
+        renderTunnelState(data.tunnel);
+        toast('Tunnel auto-start ' + (nextVal ? 'enabled' : 'disabled'));
+    } catch (e) {
+        toast('Error: ' + e.message, 'error');
+    } finally {
+        btn.disabled = false;
     }
 }
 

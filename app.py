@@ -177,6 +177,7 @@ def create_app():
             asyncio.create_task(proxy.start_tasks()),
             asyncio.create_task(wg_tunnels.keepalive_loop()),
             asyncio.create_task(tor_proxy.keepalive_loop()),
+            asyncio.create_task(cloudflared_tunnel.keepalive_loop()),
         ]
         recording_manager.start_cleanup_loop()
     app.on_startup.append(on_startup)
@@ -189,7 +190,7 @@ def create_app():
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await tor_proxy.stop()
-        await cloudflared_tunnel.stop()
+        await cloudflared_tunnel.stop(manual=False)
         await proxy._run_warp_control("stop")
         await recording_manager.shutdown()
         await shutdown_flare_solver()

@@ -53,6 +53,7 @@ _NON_ACTIONABLE_RE = (
 _lock = asyncio.Lock()
 _process: asyncio.subprocess.Process | None = None
 _reader_tasks: list[asyncio.Task] = []
+_stopped_manually: bool = False
 _recent_logs: deque[str] = deque(maxlen=MAX_LOG_LINES)
 _state: dict[str, object] = {
     "phase": "stopped",
@@ -327,11 +328,13 @@ def get_tunnel_config() -> dict:
         "token": token,
         "config_path": config_path,
         "hostname": hostname or "",
+        "auto_start": bool(config_store.get("cloudflared_auto_start", False)),
     }
 
 
 def save_tunnel_config(payload: dict) -> dict:
-    updates: dict[str, str] = {}
+    global _stopped_manually
+    updates: dict[str, object] = {}
     if "mode" in payload:
         mode = str(payload.get("mode") or "").strip().lower()
         if mode not in VALID_MODES:
@@ -365,6 +368,12 @@ def save_tunnel_config(payload: dict) -> dict:
             updates["cloudflared_hostname"] = norm
         else:
             updates["cloudflared_hostname"] = ""
+
+    if "auto_start" in payload:
+        enabled = bool(payload.get("auto_start"))
+        updates["cloudflared_auto_start"] = enabled
+        if enabled:
+            _stopped_manually = False
 
     if updates:
         config_store.update(updates)
@@ -487,6 +496,7 @@ def status() -> dict:
         "token_configured": bool(cfg["token"] or (os.environ.get("CLOUDFLARED_TOKEN") or "").strip()),
         "config_path": cfg["config_path"],
         "hostname": cfg["hostname"],
+        "auto_start": cfg["auto_start"],
         "api_password_configured": bool(_config.API_PASSWORD),
         "admin_password_configured": bool(_config.ADMIN_PASSWORD),
         "warning": security_warning(),
@@ -509,8 +519,9 @@ def logs(lines: int = 100) -> str:
 
 
 async def start() -> dict:
-    global _process, _reader_tasks
+    global _process, _reader_tasks, _stopped_manually
     async with _lock:
+        _stopped_manually = False
         if _is_running():
             return status()
 
@@ -609,9 +620,10 @@ async def start() -> dict:
         return status()
 
 
-async def stop() -> dict:
-    global _process
+async def stop(manual: bool = True) -> dict:
+    global _process, _stopped_manually
     async with _lock:
+        _stopped_manually = manual
         proc = _process
         _process = None
         await _terminate_process(proc)
@@ -619,15 +631,38 @@ async def stop() -> dict:
         return status()
 
 
+async def ensure_running() -> None:
+    cfg = get_tunnel_config()
+    if not cfg["auto_start"] or _stopped_manually or _is_running():
+        return
+    try:
+        await start()
+    except TunnelError as exc:
+        logger.warning("Cloudflare Tunnel auto-start failed: %s", exc)
+
+
+async def keepalive_loop(interval: float = 30.0) -> None:
+    while True:
+        try:
+            await ensure_running()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - never kill the loop
+            logger.exception("Cloudflare Tunnel keepalive failed")
+        await asyncio.sleep(interval)
+
+
 __all__ = [
     "TunnelError",
     "build_command_and_env",
     "ensure_binary",
+    "ensure_running",
     "extract_error_message",
     "extract_hostname_from_config",
     "extract_named_connection_ready",
     "extract_trycloudflare_url",
     "get_tunnel_config",
+    "keepalive_loop",
     "logs",
     "managed_binary_path",
     "normalize_hostname",
