@@ -42,7 +42,7 @@ _EXTRACT_MAPS_MAX = 512
 _EXTRACT_ACTIVITY: deque[dict] = deque(maxlen=50)
 _EXTRACT_ACTIVE: dict[int, dict] = {}
 _EXTRACT_ACTIVITY_SEQ = itertools.count(1)
-_EXTRACT_HIDDEN_PARAMS = {"api_password", "drm_token", "token", "t", "key", "key_id", "stream_key"}
+_EXTRACT_HIDDEN_PARAMS = {"api_password", "drm_token", "clearkey", "token", "t", "key", "key_id", "stream_key"}
 
 
 def _redact_extract_url(url: str) -> str:
@@ -182,7 +182,7 @@ async def _coalesced_extract(key, factory):
     return await asyncio.shield(task)
 
 
-def _protected_extractor_params(result: dict) -> dict[str, str]:
+def _protected_extractor_params(result: dict, expose_clearkey: bool = False) -> dict[str, str]:
     params = {
         str(key): str(value)
         for key, value in (result.get("query_params") or {}).items()
@@ -201,6 +201,8 @@ def _protected_extractor_params(result: dict) -> dict[str, str]:
         )
     if clearkey:
         params["drm_token"] = seal_clearkey(clearkey)
+        if expose_clearkey:
+            params["clearkey"] = clearkey
     return params
 
 
@@ -269,6 +271,7 @@ class HLSProxyExtractorHandlerMixin:
                             "url": "(Alias) Same as 'd'.",
                             "host": "(Optional) Force specific extractor (bypass auto-detect).",
                             "redirect_stream": "(Optional) 'true' to redirect to stream, 'false' for JSON.",
+                            "expose_clearkey": "(Optional) 'true' to include raw ClearKey pairs in JSON responses.",
                             "api_password": "(Optional) API Password if configured.",
                         },
                     },
@@ -451,7 +454,13 @@ class HLSProxyExtractorHandlerMixin:
             finally:
                 if not failed:
                     self._retire_extractors([extractor])
-            result_query_params = _protected_extractor_params(result)
+            result_query_params = _protected_extractor_params(
+                result,
+                expose_clearkey=(
+                    not redirect_stream
+                    and request.query.get("expose_clearkey", "").lower() == "true"
+                ),
+            )
             extractor_key = getattr(extractor, "extractor_name", None) or self._extractor_key_for_instance(extractor)
             if extractor_key:
                 extractor_key = extractor_key.replace("_direct", "").replace("_noproxy", "")
