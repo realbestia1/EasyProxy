@@ -534,7 +534,7 @@ class HLSProxyCoreMixin:
                 f"error={type(exc).__name__}{suffix}{down_log}"
             )
 
-    async def _probe_warp_external(self, timeout_sec: float = 6.0) -> tuple[bool, str]:
+    async def _probe_warp_external(self, timeout_sec: float = 10.0) -> tuple[bool, str]:
         """Reach a non-Cloudflare host through WARP.
 
         A degraded wireproxy keeps answering cdn-cgi/trace quickly while every
