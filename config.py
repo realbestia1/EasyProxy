@@ -45,7 +45,7 @@ _SOCKET_CHECK_EXECUTOR = ThreadPoolExecutor(
 )
 
 
-APP_VERSION = "2.15.01"
+APP_VERSION = "2.15.02"
 
 
 def get_extractor_proxies(extractor_name: str) -> list:
@@ -687,12 +687,11 @@ def get_connector_for_proxy(proxy_url: str, **kwargs):
     # avoidable timeouts/buffering. The caller still controls pool limits and
     # idle cleanup.
     if is_warp:
-        # Keep the original hostname in the SOCKS request so TLS preserves
-        # SNI/certificate validation. wireproxy itself is IPv4-only, so its
-        # remote resolver selects the IPv4 path without replacing the host
-        # with a bare address before TLS.
+        # wireproxy's internal DNS stalls 7-60s under load; resolve IPv4 locally
+        # instead. aiohttp_socks still passes server_hostname for TLS SNI/certs.
         force_ipv4 = False
-        rdns = True
+        rdns = False
+        kwargs.setdefault("family", socket.AF_INET)
         kwargs.setdefault("keepalive_timeout", 15)
         kwargs.setdefault("force_close", False)
 
