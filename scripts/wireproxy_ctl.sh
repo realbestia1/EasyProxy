@@ -47,11 +47,32 @@ write_wireproxy_config() {
 
     # Resolve the WireGuard endpoint to an IPv4 address as well: this keeps the
     # control-plane handshake from selecting an IPv6 endpoint implicitly.
+    # For Cloudflare WARP, rotate across documented UDP ports/IPs on reconnect
+    # in case a VPS/ISP throttles :2408.
     endpoint=$(sed -n 's/^Endpoint = //p' "$WIREPROXY_CONFIG" | head -n 1)
     endpoint_host=${endpoint%:*}
     endpoint_port=${endpoint##*:}
-    endpoint_ipv4=$(getent ahostsv4 "$endpoint_host" 2>/dev/null | awk 'NR == 1 { print $1 }')
-    if [ -n "$endpoint_ipv4" ] && [ -n "$endpoint_port" ]; then
+    if [ "$endpoint_host" = "engage.cloudflareclient.com" ]; then
+        idx=0
+        if [ -r "${TUNNEL_DIR}/warp_port_idx" ]; then
+            idx=$(tr -dc '0-9' < "${TUNNEL_DIR}/warp_port_idx")
+            idx=${idx:-0}
+        fi
+        case $((idx % 4)) in
+            0) endpoint_port=2408 ;;
+            1) endpoint_port=4500 ;;
+            2) endpoint_port=500 ;;
+            3) endpoint_port=1701 ;;
+        esac
+        ips=$(getent ahostsv4 "$endpoint_host" 2>/dev/null | awk '{ print $1 }' | sort -u)
+        ip_count=$(printf '%s\n' "$ips" | grep -c . || true)
+        if [ "$ip_count" -gt 0 ]; then
+            endpoint_ipv4=$(printf '%s\n' "$ips" | sed -n "$(( (idx % ip_count) + 1 ))p")
+        fi
+    else
+        endpoint_ipv4=$(getent ahostsv4 "$endpoint_host" 2>/dev/null | awk 'NR == 1 { print $1 }')
+    fi
+    if [ -n "${endpoint_ipv4:-}" ] && [ -n "$endpoint_port" ]; then
         sed -i "s/^Endpoint = .*/Endpoint = ${endpoint_ipv4}:${endpoint_port}/" "$WIREPROXY_CONFIG"
     fi
 
@@ -199,6 +220,13 @@ case "${1:-status}" in
         stop_wireproxy
         ;;
     restart)
+        idx=0
+        if [ -r "${TUNNEL_DIR}/warp_port_idx" ]; then
+            idx=$(tr -dc '0-9' < "${TUNNEL_DIR}/warp_port_idx")
+            idx=${idx:-0}
+        fi
+        mkdir -p "$TUNNEL_DIR"
+        printf '%s\n' $(( (idx + 1) % 4 )) > "${TUNNEL_DIR}/warp_port_idx"
         stop_wireproxy || true
         start_wireproxy
         ;;
