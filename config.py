@@ -724,8 +724,8 @@ def _check_curl_dns_servers() -> bool:
     return _CURL_SUPPORTS_DNS_SERVERS
 
 
-def get_curl_ipv4_options(proxy_url: str | None) -> dict:
-    """curl_cffi options: Cloudflare DNS unless disabled, IPv4-only for WARP."""
+def get_curl_ipv4_options(proxy_url: str | None = None) -> dict:
+    """curl_cffi options: Cloudflare DNS unless disabled, IPv4-only to avoid IPv6 hangs."""
     try:
         from curl_cffi import CurlOpt
     except ImportError:
@@ -734,8 +734,7 @@ def get_curl_ipv4_options(proxy_url: str | None) -> dict:
     servers = get_dns_servers()
     if servers and _check_curl_dns_servers():
         options[CurlOpt.DNS_SERVERS] = ",".join(servers)
-    if proxy_url and is_warp_proxy_url(proxy_url):
-        options[CurlOpt.IPRESOLVE] = 1
+    options[CurlOpt.IPRESOLVE] = 1
     return {"curl_options": options} if options else {}
 
 

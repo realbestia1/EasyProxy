@@ -112,8 +112,8 @@ class PlaylistBuilder:
                     current_ext_headers = {}
                     yield logical_line + '\n'
                     continue
-                # Mirror frontend mediahubmx: stesso rewrite delle vavoo.to
-                elif any(d in logical_line for d in ('vavoo.to', 'kool.to', 'vavoo.net', 'kool.ws', 'huhu.to', 'oha.to', 'voltop.net')):
+                # Mirror frontend mediahubmx: stesso rewrite delle vavoo.to / geil.to
+                elif any(d in logical_line for d in ('vavoo.to', 'kool.to', 'vavoo.net', 'kool.ws', 'huhu.to', 'oha.to', 'voltop.net', 'geil.to', 'geil.app', 'geil.win')):
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=vavoo&redirect_stream=true&d={encoded_url}"
                 elif 'livetv.sx' in logical_line or 'livetv' in logical_line:
@@ -149,7 +149,7 @@ class PlaylistBuilder:
                 elif ('scorezonetv.live' in logical_line or logical_line.startswith('scorezone://')) and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=scorezone&redirect_stream=true&d={encoded_url}"
-                elif ('htsport.me' in logical_line or 'htsport.info' in logical_line or 'htsport.cc' in logical_line or logical_line.startswith('htsport://')) and '/extractor/' not in logical_line:
+                elif ('htsport.org' in logical_line or 'htsport.me' in logical_line or 'htsport.info' in logical_line or 'htsport.cc' in logical_line or logical_line.startswith('htsport://')) and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=htsport&redirect_stream=true&d={encoded_url}"
                 elif ('matchora.pro' in logical_line or 'matchora.to' in logical_line or logical_line.startswith('matchora://')) and '/extractor/' not in logical_line:

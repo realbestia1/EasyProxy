@@ -1,6 +1,6 @@
-"""HTSport extractor (htsport.me / htsport.info / htsport.cc).
+"""HTSport extractor (htsport.org / htsport.me / htsport.info / htsport.cc).
 
-Parses channel and event pages on htsport.me (e.g. sportunohd.htm, calciohd.htm),
+Parses channel and event pages on htsport.org (e.g. sportunohd.htm, calciohd.htm),
 extracts the embedded player iframe and delegates resolution to the appropriate
 extractor (Matchora, DLStreams, Freeshot/WideIPTV, etc.).
 """
@@ -24,12 +24,12 @@ from extractors.matchora import MatchoraExtractor
 
 logger = logging.getLogger(__name__)
 
-SITE_URL = "https://htsport.me"
+SITE_URL = "https://htsport.org"
 PAGE_CACHE_TTL = 180  # 3 minuti di cache
 
 
 class HTSportExtractor(BaseExtractor):
-    """Extractor per pagine ed eventi di htsport.me."""
+    """Extractor per pagine ed eventi di htsport.org."""
 
     # DLStreams delegation can take up to 120s; give the whole chain headroom.
     REQUEST_TIMEOUT_TOTAL = 130
@@ -39,7 +39,7 @@ class HTSportExtractor(BaseExtractor):
         self.base_headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Referer": "https://htsport.me/",
+            "Referer": "https://htsport.org/",
         }
         self.proxies = proxies or _cfg.GLOBAL_PROXIES
         self._cache: Dict[str, tuple[float, dict]] = {}
@@ -124,6 +124,18 @@ class HTSportExtractor(BaseExtractor):
                     logger.debug("HTSport: failed to unwrap intermediate iframe %s: %s", raw_iframe_url, e)
             break
 
+        # Scompatta parametri URL incorporati (es. m3u8player.online/embed/m3u8?url=https%3A%2F%2F...m3u8)
+        if any(p in raw_iframe_url for p in ("url=", "u=", "link=", "stream=")):
+            parsed_q = urllib.parse.urlparse(raw_iframe_url)
+            qs = urllib.parse.parse_qs(parsed_q.query)
+            target_stream = (qs.get("url") or qs.get("u") or qs.get("link") or qs.get("stream") or [""])[0]
+            if target_stream:
+                if target_stream.startswith("//"):
+                    target_stream = f"https:{target_stream}"
+                if ".m3u8" in target_stream or target_stream.startswith("http"):
+                    raw_iframe_url = target_stream
+                    logger.info("HTSport: unpacked embedded target URL -> %s", raw_iframe_url)
+
         logger.info("HTSport: found iframe %s on %s", raw_iframe_url, page_url)
 
         # Propagazione delle impostazioni di routing (proxy, direct, bypass_warp) ai sotto-estrattori
@@ -157,13 +169,36 @@ class HTSportExtractor(BaseExtractor):
             sub = FreeshotExtractor(self.request_headers, self.proxies, bypass_warp=self.bypass_warp_active)
             return await sub.extract(target_url, **sub_kwargs)
 
-        # 4. Fallback: Generic / direct stream
+        # 4. Flusso M3U8 diretto
         if ".m3u8" in raw_iframe_url:
-            return self._result(raw_iframe_url, {"Referer": page_url, "User-Agent": headers["User-Agent"]})
+            ref = page_url if "htsport" in page_url else "https://htsport.org/"
+            return self._result(raw_iframe_url, {"Referer": ref, "User-Agent": headers["User-Agent"]})
 
-        # Prova con GenericHLSExtractor
-        sub = GenericHLSExtractor(self.request_headers, self.proxies, bypass_warp=self.bypass_warp_active)
-        return await sub.extract(raw_iframe_url, **sub_kwargs)
+        # 5. Fallback: ispezione HTML dell'iframe per estrarre m3u8 o iframe innidato
+        try:
+            async with session.get(raw_iframe_url, headers={"Referer": page_url, "User-Agent": headers["User-Agent"]}, timeout=8) as sub_resp:
+                if sub_resp.status == 200:
+                    sub_html = await sub_resp.text()
+                    m3u8_m = re.search(r'(https?://[^\s"\'<>]+\.m3u8[^\s"\'<>]*)', sub_html)
+                    if m3u8_m:
+                        direct_m3u8 = m3u8_m.group(1).replace("\\/", "/")
+                        return self._result(direct_m3u8, {"Referer": raw_iframe_url, "User-Agent": headers["User-Agent"]})
+                    sub_iframes = re.findall(r'<iframe[^>]+src=["\']([^"\']+)["\']', sub_html, re.I)
+                    if sub_iframes:
+                        nested = sub_iframes[0].replace("\\/", "/").strip()
+                        if nested.startswith("//"):
+                            nested = f"https:{nested}"
+                        elif nested.startswith("/"):
+                            nested = urllib.parse.urljoin(raw_iframe_url, nested)
+                        if ".m3u8" in nested:
+                            return self._result(nested, {"Referer": raw_iframe_url, "User-Agent": headers["User-Agent"]})
+                        if any(marker in nested for marker in ("stream-", "thedaddy.", "gomstream.", "apexstreams.", "worldsportz4u.")):
+                            sub = DLStreamsExtractor(self.request_headers, self.proxies, bypass_warp=self.bypass_warp_active)
+                            return await sub.extract(nested, **sub_kwargs)
+        except Exception as e:
+            logger.debug("HTSport: fallback page scrape failed for %s: %s", raw_iframe_url, e)
+
+        raise ExtractorError(f"No playable stream found on HTSport iframe {raw_iframe_url}")
 
     async def extract(self, url: str, **kwargs) -> Dict[str, Any]:
         self._apply_routing_kwargs(url, kwargs)
