@@ -487,15 +487,16 @@ class DLStreamsExtractor(BaseExtractor):
 
     def _build_player_urls(self, channel_id: str) -> list[str]:
         origin = self.entry_origin.rstrip("/")
-        # Player 1 ("stream") is 1080p Full HD; player 2 ("cast") is 396p SD fallback.
+        # Prioritize non-Turnstile players (/player/, /cast/, /hub/, /casting/, /plus/)
+        # before /stream/ and /watch/ (dembed.st Turnstile often stalls 60s+).
         return [
-            f"{origin}/stream/stream-{channel_id}.php",
-            f"{origin}/cast/stream-{channel_id}.php",
-            f"{origin}/watch/stream-{channel_id}.php",
-            f"{origin}/plus/stream-{channel_id}.php",
-            f"{origin}/casting/stream-{channel_id}.php",
             f"{origin}/player/stream-{channel_id}.php",
+            f"{origin}/cast/stream-{channel_id}.php",
             f"{origin}/hub/stream-{channel_id}.php",
+            f"{origin}/casting/stream-{channel_id}.php",
+            f"{origin}/plus/stream-{channel_id}.php",
+            f"{origin}/stream/stream-{channel_id}.php",
+            f"{origin}/watch/stream-{channel_id}.php",
         ]
 
     @staticmethod
