@@ -48,7 +48,8 @@ _XVFB_OWNED = False
 _XVFB_LAST_USE = 0.0
 _ACTIVE_SOLVES = 0
 # Chromium needs headroom: on a 1 GB box launching it can trigger the OOM killer.
-_MIN_AVAILABLE_MB = float(os.getenv("TURNSTILE_MIN_AVAILABLE_MB", "400"))
+# Reduced to 150 MB default to allow Raspberry Pi (2GB) solving without false skips.
+_MIN_AVAILABLE_MB = float(os.getenv("TURNSTILE_MIN_AVAILABLE_MB", "150"))
 
 
 def _build_user_agent(chrome_path: str) -> str:
@@ -170,8 +171,13 @@ def _is_player_target(info: dict, host: str) -> bool:
     """
     if not host or info.get("type") != "iframe":
         return False
-    target_host = _host_of(info.get("url") or "")
-    return bool(target_host) and target_host == host
+    target_url = info.get("url") or info.get("title") or ""
+    target_host = _host_of(target_url)
+    if target_host and (target_host == host or target_host.endswith("." + host)):
+        return True
+    if host and host in target_url:
+        return True
+    return False
 
 
 def find_chrome() -> str | None:
@@ -530,7 +536,7 @@ async def _solve(
     async with _SOLVE_LOCK:
         for attempt in (1, 2):
             solution = await _solve_once(
-                page_url, proxy, min(timeout, 30.0), mode, parent_url
+                page_url, proxy, min(timeout, 45.0), mode, parent_url
             )
             if solution:
                 return solution
@@ -615,6 +621,7 @@ async def launch_browser(
         "--disable-blink-features=AutomationControlled",
         "--disable-extensions",
         "--disable-component-extensions-with-background-pages",
+        "--autoplay-policy=no-user-gesture-required",
     ])
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         cmd.append("--no-sandbox")
@@ -705,7 +712,7 @@ async def _solve_once(
 
 async def _wait_devtools_port(profile: str) -> int | None:
     port_file = os.path.join(profile, "DevToolsActivePort")
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if os.path.exists(port_file):
             try:
@@ -742,6 +749,40 @@ async def _response_json(cdp, request_id, session_id) -> dict | None:
     return None
 
 
+_INJECT_PRELOAD = (
+    "try { Object.defineProperty(window, 'top', { get: () => ({}) }); } catch(e) {}"
+    "; try {"
+    "  const _OrigDate = window.Date;"
+    "  class _MockDate extends _OrigDate {"
+    "    constructor(...args) {"
+    "      if (args.length === 0 && new Error().stack && new Error().stack.indexOf('duration') !== -1) {"
+    "        super(1600000000000);"
+    "        return;"
+    "      }"
+    "      super(...args);"
+    "    }"
+    "  }"
+    "  _MockDate.prototype = _OrigDate.prototype;"
+    "  _MockDate.now = function() {"
+    "    if (new Error().stack && new Error().stack.indexOf('duration') !== -1) return 1600000000000;"
+    "    return _OrigDate.now();"
+    "  };"
+    "  window.Date = _MockDate;"
+    "} catch(e) {}"
+    "; setInterval(() => {"
+    "  try {"
+    "    const ts = document.querySelector('#ts'); if (ts) ts.style.pointerEvents = 'auto';"
+    "    const u = document.querySelector('#unmute'); if (u) u.click();"
+    "    const v = document.querySelector('video'); if (v && v.paused) v.play().catch(()=>{});"
+    "    if (window.jwplayer && typeof window.jwplayer === 'function') {"
+    "      const p = window.jwplayer('player');"
+    "      if (p && typeof p.play === 'function') p.play();"
+    "    }"
+    "  } catch(e) {}"
+    "}, 400);"
+)
+
+
 async def _drive(
     ws,
     page_url: str,
@@ -765,6 +806,15 @@ async def _drive(
         )
         sid = attached["sessionId"]
         await cdp.send("Page.enable", {}, sid)
+        # Prevent "This player only works when embedded" and mock expired JWPlayer key dates
+        try:
+            await cdp.send(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {"source": _INJECT_PRELOAD},
+                sid,
+            )
+        except Exception as e:
+            logger.debug("Turnstile solver: addScriptToEvaluateOnNewDocument failed: %r", e)
         # Same-origin players are not OOPIFs: their POST would surface here.
         await cdp.send("Network.enable", {}, sid)
         try:
@@ -795,6 +845,22 @@ async def _drive(
                     logger.debug("Turnstile solver: %s failed: %r", domain, e)
             try:
                 await cdp.send(
+                    "Target.setAutoAttach",
+                    {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
+                    child_sid,
+                )
+            except Exception:
+                pass
+            try:
+                await cdp.send(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    {"source": _INJECT_PRELOAD},
+                    child_sid,
+                )
+            except Exception:
+                pass
+            try:
+                await cdp.send(
                     "Emulation.setFocusEmulationEnabled", {"enabled": True}, child_sid
                 )
             except Exception as e:
@@ -810,8 +876,8 @@ async def _drive(
         await cdp.send("Page.navigate", {"url": parent_url or page_url}, sid)
 
         deadline = time.monotonic() + timeout
-        # No player iframe in the parent page (~10s): play it as a top document.
-        direct_nav_at = time.monotonic() + 10
+        # No player iframe in the parent page (~25s): play it as a top document.
+        direct_nav_at = time.monotonic() + 25
         direct_nav_done = False
         player_seen = False
         iframe_sid = None
@@ -838,44 +904,24 @@ async def _drive(
                     url = params.get("request", {}).get("url", "")
                     if "challeng" in url or "turnstile" in url:
                         challenge_urls[params.get("requestId")] = url
-                elif method in ("Target.attachedToTarget", "Target.targetCreated"):
+                    if iframe_host and (iframe_host in url or "daddy.php" in url):
+                        if esid and esid != sid:
+                            iframe_sid = esid
+                        player_seen = True
+                elif method == "Target.attachedToTarget":
                     info = params.get("targetInfo", {})
                     tid = info.get("targetId") or ""
                     new_sid = params.get("sessionId")
-                    if info.get("type") not in ("iframe", "page"):
-                        continue
-                    if method == "Target.targetCreated":
-                        if not tid or tid in child_sessions:
-                            continue
-                        if not _is_player_target(info, iframe_host):
-                            continue
-                        try:
-                            attached_child = await cdp.send(
-                                "Target.attachToTarget",
-                                {"targetId": tid, "flatten": True},
-                            )
-                        except Exception as e:
-                            logger.debug(
-                                "Turnstile solver: player target attach failed: %r", e
-                            )
-                            continue
-                        new_sid = attached_child.get("sessionId")
-                    if not new_sid:
+                    if not new_sid or info.get("type") not in ("iframe", "page"):
                         continue
                     if tid:
                         child_sessions[tid] = new_sid
                     # The POST/JSON the gate releases arrives on this session.
                     await _enable_child(new_sid)
-                    if info.get("type") == "iframe" and (
-                        not parent_url
-                        or iframe_sid is None
-                        or _is_player_target(info, iframe_host)
-                    ):
-                        iframe_sid = new_sid
                     if _is_player_target(info, iframe_host):
+                        iframe_sid = new_sid
                         player_seen = True
                 elif method == "Target.targetInfoChanged":
-                    # The OOPIF often attaches before its URL is known.
                     info = params.get("targetInfo", {})
                     tid = info.get("targetId") or ""
                     if tid and tid not in child_sessions and _is_player_target(info, iframe_host):
@@ -975,7 +1021,7 @@ async def _drive(
                         entry.get("text"),
                     )
 
-            if parent_url and not direct_nav_done and not player_seen:
+            if parent_url and not direct_nav_done and not player_seen and not child_sessions and "dembed.st" not in page_url:
                 if time.monotonic() >= direct_nav_at:
                     direct_nav_done = True
                     logger.info(
@@ -1043,40 +1089,43 @@ async def _drive(
                             "_solver_user_agent": actual_ua or ua,
                         }
                         return solution
-                if iframe_sid and clicks < 4:
-                    try:
-                        probe = await cdp.send(
-                            "Runtime.evaluate",
-                            {"expression": _FIND_WIDGET, "returnByValue": True},
-                            iframe_sid,
-                        )
-                        raw = probe.get("result", {}).get("value")
-                    except Exception as e:
-                        if _is_stale_session(e):
-                            iframe_sid = None
-                        logger.debug("Turnstile solver: widget probe failed: %r", e)
-                        raw = None
-                    if raw:
-                        pos = json.loads(raw)
-                        clicks += 1
-                        for kind in ("mousePressed", "mouseReleased"):
-                            try:
-                                await cdp.send(
-                                    "Input.dispatchMouseEvent",
-                                    {
-                                        "type": kind,
-                                        "x": pos["x"],
-                                        "y": pos["y"],
-                                        "button": "left",
-                                        "clickCount": 1,
-                                    },
-                                    iframe_sid,
-                                )
-                            except Exception as e:
-                                logger.debug("Turnstile solver: click failed: %r", e)
-                        logger.info(
-                            "Turnstile solver: clicked widget (%d/4)", clicks
-                        )
+                if clicks < 4:
+                    probe_sids = [iframe_sid] + [s for s in child_sessions.values() if s != iframe_sid]
+                    for psid in [s for s in probe_sids if s]:
+                        try:
+                            probe = await cdp.send(
+                                "Runtime.evaluate",
+                                {"expression": _FIND_WIDGET, "returnByValue": True},
+                                psid,
+                            )
+                            raw = probe.get("result", {}).get("value")
+                        except Exception as e:
+                            if _is_stale_session(e) and psid == iframe_sid:
+                                iframe_sid = None
+                            logger.debug("Turnstile solver: widget probe failed: %r", e)
+                            raw = None
+                        if raw:
+                            pos = json.loads(raw)
+                            clicks += 1
+                            for kind in ("mousePressed", "mouseReleased"):
+                                try:
+                                    await cdp.send(
+                                        "Input.dispatchMouseEvent",
+                                        {
+                                            "type": kind,
+                                            "x": pos["x"],
+                                            "y": pos["y"],
+                                            "button": "left",
+                                            "clickCount": 1,
+                                        },
+                                        psid,
+                                    )
+                                except Exception as e:
+                                    logger.debug("Turnstile solver: click failed: %r", e)
+                            logger.info(
+                                "Turnstile solver: clicked widget (%d/4)", clicks
+                            )
+                            break
 
             if mode == "stream" and time.monotonic() >= next_fallback:
                 next_fallback = time.monotonic() + 2

@@ -167,7 +167,7 @@ class LiveTVExtractor(BaseExtractor):
                 curr_url = re.sub(r'apl\d+\.online', 'apl625.online', curr_url)
 
             # Check if current URL is dlive / thedaddy / daddylive
-            if any(d in curr_url.lower() for d in ["thedaddy.pk", "dlive.sx", "daddylive"]):
+            if any(d in curr_url.lower() for d in ["thedaddy.li", "thedaddy.pk", "thedaddy", "dlive.sx", "daddylive"]):
                 from extractors.dlstreams import DLStreamsExtractor
                 dl_extractor = DLStreamsExtractor(
                     self.request_headers,
@@ -202,7 +202,7 @@ class LiveTVExtractor(BaseExtractor):
                         pass
 
             # 1. Check for dlive / thedaddy iframe
-            dlive_match = re.search(r'<iframe[^>]+src=["\']((?:https?:)?//(?:www\.)?(?:thedaddy\.pk|dlive\.sx|daddylive)[^"\']+)["\']', curr_html, re.I)
+            dlive_match = re.search(r'<iframe[^>]+src=["\']((?:https?:)?//(?:www\.)?(?:thedaddy\.li|thedaddy\.pk|thedaddy|dlive\.sx|daddylive)[^"\']+)["\']', curr_html, re.I)
             if dlive_match:
                 dlive_url = dlive_match.group(1).replace("\n", "").replace("\r", "").strip()
                 if dlive_url.startswith("//"):

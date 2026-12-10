@@ -360,10 +360,10 @@ class DLStreamsExtractor(BaseExtractor):
     # 7 players x slow container network: one candidate can spend ~18s
     # (6s page + 6s iframe + 6s probe), so 20s was gone after the first player.
     # 40s covers a couple of candidates and still fits REQUEST_TIMEOUT_TOTAL.
-    EXTRACT_BUDGET_SECONDS = 40.0
+    EXTRACT_BUDGET_SECONDS = 60.0
     # The Turnstile solver may cold-start Chromium (up to ~60s for two attempts).
     REQUEST_TIMEOUT_TOTAL = 120
-    CANDIDATE_TIMEOUT_SECONDS = 12
+    CANDIDATE_TIMEOUT_SECONDS = 15
     # No resolved-URL cache and no host backoff: the extractor endpoint answers
     # with a redirect to the stable /proxy manifest URL, so manifest reloads go
     # to the proxy and the extractor runs once per playback (plus 403 re-extracts).
@@ -487,16 +487,16 @@ class DLStreamsExtractor(BaseExtractor):
 
     def _build_player_urls(self, channel_id: str) -> list[str]:
         origin = self.entry_origin.rstrip("/")
-        # /stream/stream-... serves 403 on datacenter IPs; probe /cast/ first by default.
-        # Explicit requests (e.g. Player 1) are re-prioritized in _prioritize_player_urls.
+        # Prioritize non-Turnstile players (/player/, /cast/, /hub/, /casting/, /plus/)
+        # before /stream/ and /watch/ (dembed.st Turnstile often stalls 60s+).
         return [
+            f"{origin}/player/stream-{channel_id}.php",
             f"{origin}/cast/stream-{channel_id}.php",
+            f"{origin}/hub/stream-{channel_id}.php",
+            f"{origin}/casting/stream-{channel_id}.php",
+            f"{origin}/plus/stream-{channel_id}.php",
             f"{origin}/stream/stream-{channel_id}.php",
             f"{origin}/watch/stream-{channel_id}.php",
-            f"{origin}/plus/stream-{channel_id}.php",
-            f"{origin}/casting/stream-{channel_id}.php",
-            f"{origin}/player/stream-{channel_id}.php",
-            f"{origin}/hub/stream-{channel_id}.php",
         ]
 
     @staticmethod
@@ -1403,11 +1403,8 @@ class DLStreamsExtractor(BaseExtractor):
                 
             except Exception as e:
                 logger.debug("DLStreams: direct extraction candidate %s failed: %s", candidate, e)
-                if candidate_index == 0 and not is_pin and isinstance(e, asyncio.TimeoutError):
-                    # Every candidate shares the dlive.sx origin: when the first
-                    # page does not answer, the others will not either.
-                    logger.warning("DLStreams: site page timed out, aborting candidate loop")
-                    break
+                if isinstance(e, asyncio.TimeoutError):
+                    logger.warning("DLStreams: candidate %s timed out, trying next candidate", candidate)
                 continue
 
         if fallback:
