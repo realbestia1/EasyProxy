@@ -99,9 +99,9 @@ class HTSportExtractor(BaseExtractor):
                 return self._result(direct_url, {"Referer": page_url, "User-Agent": headers["User-Agent"]})
             raise ExtractorError(f"No iframe or stream URL found on HTSport page {page_url}")
 
-        # Alcune pagine contengono più provider (es. hesgoalsss + wideiptv):
-        # il primo iframe non è garantito funzionante, quindi proviamo tutti
-        # in ordine di apparizione invece di fermarci a iframes[0].
+        # Some pages embed more than one provider (e.g. hesgoalsss + wideiptv):
+        # the first iframe is not guaranteed to work, so try them all in
+        # order of appearance instead of stopping at iframes[0].
         _JUNK_IFRAME_MARKERS = (
             "googletagmanager", "recaptcha", "facebook.com", "disqus.com",
             "doubleclick", "google-analytics", "/ads/",
@@ -142,7 +142,7 @@ class HTSportExtractor(BaseExtractor):
     async def _resolve_iframe(
         self, session, page_url: str, raw_iframe_url: str, headers: dict, sub_kwargs: dict
     ) -> Dict[str, Any]:
-        """Risolve un singolo iframe: srotola i wrapper e delega al sotto-estrattore."""
+        """Resolve a single iframe: unwrap wrappers and delegate to the sub-extractor."""
 
         # Srotola iframes intermedi / wrapper (es. asiria.is -> wideiptv ABC.php -> wideiptv player)
         for _ in range(3):
@@ -175,12 +175,12 @@ class HTSportExtractor(BaseExtractor):
                 if target_stream.startswith("//"):
                     target_stream = f"https:{target_stream}"
                 elif target_stream.startswith("/"):
-                    # Percorso relativo al dominio del player (es. ondemand.st
-                    # .../player/hls/?url=%2Fdl%2F878.m3u8): risolverlo contro
-                    # l'origine dell'iframe, non lasciarlo come URL invalido.
+                    # Path relative to the player's own domain (e.g. ondemand.st
+                    # .../player/hls/?url=%2Fdl%2F878.m3u8): resolve it against
+                    # the iframe origin instead of leaving an invalid URL.
                     target_stream = urllib.parse.urljoin(raw_iframe_url, target_stream)
-                    # Il flusso vive sul dominio del player: il Referer giusto
-                    # per il CDN e' l'embed del player, non la pagina htsport.
+                    # The stream lives on the player's domain: the right
+                    # Referer for the CDN is the player embed, not the htsport page.
                     embedded_source = raw_iframe_url
                 if ".m3u8" in target_stream or target_stream.startswith("http"):
                     raw_iframe_url = target_stream

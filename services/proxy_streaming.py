@@ -2119,10 +2119,10 @@ class HLSProxyStreamingMixin:
 
                 if manifest_content:
                     logger.info(f"📄 HLS manifest detected: {stream_url}")
-                    # Una media playlist vuota (zero segmenti) è un glitch
-                    # temporaneo dell'edge upstream: relayarla come 200 fa
-                    # morire la sessione sui player rigidi (VLC: "playlist
-                    # Start/End 0/0"). 503 = il player riprova il fetch.
+                    # An empty media playlist (zero segments) is a temporary
+                    # upstream edge glitch: relaying it as 200 kills the
+                    # session on strict players (VLC: "playlist Start/End 0/0").
+                    # 503 makes the player retry the fetch instead.
                     if "#EXT-X-STREAM-INF" not in manifest_content and "#EXTINF" not in manifest_content:
                         logger.warning(
                             "Empty media playlist from upstream, returning 503: %s [%s]",
