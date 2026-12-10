@@ -99,9 +99,50 @@ class HTSportExtractor(BaseExtractor):
                 return self._result(direct_url, {"Referer": page_url, "User-Agent": headers["User-Agent"]})
             raise ExtractorError(f"No iframe or stream URL found on HTSport page {page_url}")
 
-        raw_iframe_url = iframes[0].replace("\\/", "/").strip()
-        if raw_iframe_url.startswith("//"):
-            raw_iframe_url = f"https:{raw_iframe_url}"
+        # Alcune pagine contengono più provider (es. hesgoalsss + wideiptv):
+        # il primo iframe non è garantito funzionante, quindi proviamo tutti
+        # in ordine di apparizione invece di fermarci a iframes[0].
+        _JUNK_IFRAME_MARKERS = (
+            "googletagmanager", "recaptcha", "facebook.com", "disqus.com",
+            "doubleclick", "google-analytics", "/ads/",
+        )
+        candidates: list = []
+        for raw in iframes:
+            iframe_url = (raw or "").replace("\\/", "/").strip()
+            if not iframe_url:
+                continue
+            if iframe_url.startswith("//"):
+                iframe_url = f"https:{iframe_url}"
+            low = iframe_url.lower()
+            if any(marker in low for marker in _JUNK_IFRAME_MARKERS):
+                continue
+            if iframe_url not in candidates:
+                candidates.append(iframe_url)
+
+        # Propagazione delle impostazioni di routing (proxy, direct, bypass_warp) ai sotto-estrattori
+        sub_kwargs = dict(kwargs)
+        if self._forced_proxy and "proxy" not in sub_kwargs:
+            sub_kwargs["proxy"] = self._forced_proxy
+        if self._force_direct and "direct" not in sub_kwargs:
+            sub_kwargs["direct"] = "1"
+        if self.bypass_warp_active and "bypass_warp" not in sub_kwargs:
+            sub_kwargs["bypass_warp"] = True
+
+        errors: list = []
+        for iframe_url in candidates[:3]:
+            try:
+                return await self._resolve_iframe(session, page_url, iframe_url, headers, sub_kwargs)
+            except ExtractorError as exc:
+                errors.append(f"{iframe_url} -> {exc}")
+                logger.info("HTSport: iframe candidate failed for %s: %s", page_url, exc)
+
+        detail = " | ".join(errors[-2:]) if errors else "no usable iframe"
+        raise ExtractorError(f"No playable stream found on HTSport page {page_url} ({detail})")
+
+    async def _resolve_iframe(
+        self, session, page_url: str, raw_iframe_url: str, headers: dict, sub_kwargs: dict
+    ) -> Dict[str, Any]:
+        """Risolve un singolo iframe: srotola i wrapper e delega al sotto-estrattore."""
 
         # Srotola iframes intermedi / wrapper (es. asiria.is -> wideiptv ABC.php -> wideiptv player)
         for _ in range(3):
@@ -125,6 +166,7 @@ class HTSportExtractor(BaseExtractor):
             break
 
         # Scompatta parametri URL incorporati (es. m3u8player.online/embed/m3u8?url=https%3A%2F%2F...m3u8)
+        embedded_source = None
         if any(p in raw_iframe_url for p in ("url=", "u=", "link=", "stream=")):
             parsed_q = urllib.parse.urlparse(raw_iframe_url)
             qs = urllib.parse.parse_qs(parsed_q.query)
@@ -132,20 +174,19 @@ class HTSportExtractor(BaseExtractor):
             if target_stream:
                 if target_stream.startswith("//"):
                     target_stream = f"https:{target_stream}"
+                elif target_stream.startswith("/"):
+                    # Percorso relativo al dominio del player (es. ondemand.st
+                    # .../player/hls/?url=%2Fdl%2F878.m3u8): risolverlo contro
+                    # l'origine dell'iframe, non lasciarlo come URL invalido.
+                    target_stream = urllib.parse.urljoin(raw_iframe_url, target_stream)
+                    # Il flusso vive sul dominio del player: il Referer giusto
+                    # per il CDN e' l'embed del player, non la pagina htsport.
+                    embedded_source = raw_iframe_url
                 if ".m3u8" in target_stream or target_stream.startswith("http"):
                     raw_iframe_url = target_stream
                     logger.info("HTSport: unpacked embedded target URL -> %s", raw_iframe_url)
 
-        logger.info("HTSport: found iframe %s on %s", raw_iframe_url, page_url)
-
-        # Propagazione delle impostazioni di routing (proxy, direct, bypass_warp) ai sotto-estrattori
-        sub_kwargs = dict(kwargs)
-        if self._forced_proxy and "proxy" not in sub_kwargs:
-            sub_kwargs["proxy"] = self._forced_proxy
-        if self._force_direct and "direct" not in sub_kwargs:
-            sub_kwargs["direct"] = "1"
-        if self.bypass_warp_active and "bypass_warp" not in sub_kwargs:
-            sub_kwargs["bypass_warp"] = True
+        logger.info("HTSport: trying iframe %s on %s", raw_iframe_url, page_url)
 
         # 1. Matchora (matchora.pro / matchora.to)
         if "matchora." in raw_iframe_url:
@@ -171,7 +212,7 @@ class HTSportExtractor(BaseExtractor):
 
         # 4. Flusso M3U8 diretto
         if ".m3u8" in raw_iframe_url:
-            ref = page_url if "htsport" in page_url else "https://htsport.org/"
+            ref = embedded_source or (page_url if "htsport" in page_url else "https://htsport.org/")
             return self._result(raw_iframe_url, {"Referer": ref, "User-Agent": headers["User-Agent"]})
 
         # 5. Fallback: ispezione HTML dell'iframe per estrarre m3u8 o iframe innidato

@@ -68,6 +68,17 @@ _CLEARKEY_EXECUTOR = ThreadPoolExecutor(
 _PARALLEL_MIN_SIZE = 1_500_000  # 1.5 MB
 _PARALLEL_PARTS = 3
 
+# Upstream statuses meaning "slow down, try again", never "this segment is gone".
+# TikTok's image CDN (used by Matchora/HTSport) answers 429/530 on short bursts
+# and players kill the whole HLS session when one of those is relayed back.
+_RATE_LIMIT_STATUSES = frozenset({429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530})
+_RATE_LIMIT_RETRY_DELAYS = (0.6, 1.5, 3.0)
+_RATE_LIMIT_MAX_DELAY = 5.0
+# TikTok image chunks (PNG-wrapped TS on tiktokcdn) are signed once at upload:
+# a 403/404 for one of them stays 403/404 forever and re-extracting the page
+# cannot re-sign it. Skip the gap instead of tearing the stream down.
+_DEAD_IMAGE_STATUSES = frozenset({403, 404, 410})
+
 # Proactive signed-token refresh: re-extract when a segment URL's e= deadline is
 # this close, with a cooldown so one refresh covers a whole token generation.
 _TOKEN_REFRESH_MARGIN_SECONDS = 15.0
@@ -185,6 +196,133 @@ class HLSProxyStreamingMixin:
         if not data or len(data) <= 188 * 2:
             return False
         return data[0] == 0x47 and data[188] == 0x47 and data[376] == 0x47
+
+    # --- Filler for unrecoverable image-wrapped segments -------------------
+    # TikTok image chunks are signed once at upload and stay 403/404 forever
+    # once gone; some bursts also answer 429/530. A strict player (VLC/AVPlay)
+    # aborts the whole HLS session if the very first segment is empty, so keep
+    # the last decodable chunk per stream and fall back to a generated blank
+    # TS instead of a 204.
+    _BLANK_TS_CACHE: dict = {}
+
+    def _image_segment_cache(self) -> dict:
+        cache = getattr(self, "_last_image_segments", None)
+        if cache is None:
+            cache = {}
+            self._last_image_segments = cache
+        return cache
+
+    @staticmethod
+    def _stream_cache_key(request) -> str:
+        return (
+            request.query.get("stream_key")
+            or request.query.get("orig_url")
+            or request.query.get("d")
+            or ""
+        )
+
+    def _remember_image_segment(self, request, body: bytes) -> None:
+        key = self._stream_cache_key(request)
+        if not key or not body:
+            return
+        cache = self._image_segment_cache()
+        if len(cache) >= 8 and key not in cache:
+            cache.pop(next(iter(cache)))
+        cache[key] = body
+
+    def _cached_image_segment(self, request, stream_url: str) -> bytes | None:
+        key = self._stream_cache_key(request)
+        if not key:
+            return None
+        body = self._image_segment_cache().get(key)
+        if body and not self._is_valid_ts(body):
+            return None
+        return body
+
+    @classmethod
+    async def _blank_ts_segment(cls, seconds: int = 6) -> bytes | None:
+        """Generate (once) a decodable black-video/silent-audio TS chunk."""
+        import shutil
+        import tempfile
+
+        seconds = max(2, min(int(seconds), 10))
+        cached = cls._BLANK_TS_CACHE.get(seconds)
+        if cached is not None:
+            return cached
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return None
+        try:
+            with tempfile.TemporaryDirectory(prefix="blank-ts-") as temp_dir:
+                out = os.path.join(temp_dir, "blank.ts")
+                command = [
+                    ffmpeg, "-v", "error",
+                    "-f", "lavfi", "-i", f"color=c=black:s=640x360:r=25:d={seconds}",
+                    "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={seconds}",
+                    "-shortest",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                    "-pix_fmt", "yuv420p", "-g", "25",
+                    "-c:a", "aac", "-b:a", "48k",
+                    "-f", "mpegts", "-y", out,
+                ]
+                process = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                try:
+                    _, error = await asyncio.wait_for(process.communicate(), timeout=20)
+                except BaseException:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.communicate()
+                    raise
+                if process.returncode != 0 or not os.path.exists(out):
+                    logger.warning(
+                        "Blank TS filler generation failed: %s",
+                        (error or b"")[:200],
+                    )
+                    return None
+                with open(out, "rb") as handle:
+                    data = handle.read()
+        except Exception as exc:
+            logger.warning("Blank TS filler generation error: %r", exc)
+            return None
+        if not cls._is_valid_ts(data):
+            return None
+        cls._BLANK_TS_CACHE[seconds] = data
+        return data
+
+    async def _unrecoverable_segment_response(self, request, stream_url: str, reason: str):
+        """Keep the player alive when a segment cannot be recovered upstream."""
+        segment_name = stream_url.split("/")[-1].split("?")[0][:80]
+        headers = {
+            "Content-Type": "video/mp2t",
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+            "Access-Control-Allow-Headers": "Range, Content-Type",
+            "Cache-Control": "no-transform",
+            "Content-Encoding": "identity",
+        }
+        cached = self._cached_image_segment(request, stream_url)
+        if cached:
+            logger.warning(
+                "Serving last good image segment as filler (%s): %s",
+                reason,
+                segment_name,
+            )
+            headers["Content-Length"] = str(len(cached))
+            return web.Response(body=cached, status=200, headers=headers)
+        blank = await self._blank_ts_segment(6)
+        if blank:
+            logger.warning(
+                "Serving blank TS filler (%s): %s",
+                reason,
+                segment_name,
+            )
+            headers["Content-Length"] = str(len(blank))
+            return web.Response(body=blank, status=200, headers=headers)
+        return web.Response(status=204, headers={"Access-Control-Allow-Origin": "*"})
 
     async def handle_ts_segment(self, request):
         """Gestisce richieste per segmenti .ts"""
@@ -827,6 +965,7 @@ class HLSProxyStreamingMixin:
                         response_headers.pop("Accept-Ranges", None)
                         # Full buffered body: always 200. Echoing an upstream 206
                         # without Content-Range is malformed and stalls ffmpeg.
+                        self._remember_image_segment(request, unwrapped)
                         return web.Response(body=unwrapped, status=200, headers=response_headers)
                     # Unwrap failed or not a TS: static ad/placeholder banner,
                     # or corrupt payload. NEVER forward it as video (green screen).
@@ -870,6 +1009,7 @@ class HLSProxyStreamingMixin:
                         response_headers.pop("Accept-Ranges", None)
                         # Full buffered body: always 200. Echoing an upstream 206
                         # without Content-Range is malformed and stalls ffmpeg.
+                        self._remember_image_segment(request, unwrapped)
                         return web.Response(body=unwrapped, status=200, headers=response_headers)
                     logger.warning(
                         "Dropped non-video static image segment for %s (%d bytes, no TS sync byte)",
@@ -1580,6 +1720,92 @@ class HLSProxyStreamingMixin:
                 content_type = resp.headers.get("content-type", "").lower()
 
                 if resp.status not in [200, 206]:
+                    segment_short = stream_url.split("/")[-1].split("?")[0][:80]
+                    image_segment = self._is_image_url(stream_url) or content_type.startswith("image/")
+
+                    if resp.status in _RATE_LIMIT_STATUSES:
+                        # 429/530 from TikTok's image CDN is a short rate-limit
+                        # window, not a dead chunk. Relaying it to the player
+                        # aborts the whole HLS session (VLC: "Failed to create
+                        # demuxer"), so absorb it with a bounded backoff.
+                        attempts = getattr(request, "_rate_limit_attempts", 0)
+                        if attempts < len(_RATE_LIMIT_RETRY_DELAYS):
+                            delay = _RATE_LIMIT_RETRY_DELAYS[attempts]
+                            retry_after = resp.headers.get("Retry-After")
+                            if retry_after:
+                                try:
+                                    delay = min(max(float(retry_after), 0.5), _RATE_LIMIT_MAX_DELAY)
+                                except (TypeError, ValueError):
+                                    pass
+                            request._rate_limit_attempts = attempts + 1
+                            logger.info(
+                                "⏳ Upstream %d for %s; retrying in %.1fs (%d/%d)",
+                                resp.status,
+                                segment_short,
+                                delay,
+                                attempts + 1,
+                                len(_RATE_LIMIT_RETRY_DELAYS),
+                            )
+                            try:
+                                resp.release()
+                            except Exception:
+                                pass
+                            await asyncio.sleep(delay)
+                            return await self._proxy_stream(
+                                request,
+                                stream_url,
+                                stream_headers,
+                                bypass_warp=bypass_warp,
+                                forced_proxy=forced_proxy,
+                                force_direct=force_direct,
+                                extractor_key=extractor_key,
+                                stream_key=stream_key,
+                            )
+                        if is_hls_segment_request and image_segment:
+                            logger.warning(
+                                "Rate-limited image segment (%d) after retries: %s",
+                                resp.status,
+                                segment_short,
+                            )
+                            return await self._unrecoverable_segment_response(
+                                request, stream_url, f"upstream {resp.status}"
+                            )
+
+                    if (
+                        is_hls_segment_request
+                        and image_segment
+                        and resp.status in _DEAD_IMAGE_STATUSES
+                    ):
+                        # Chunks are signed once at upload: re-extracting cannot
+                        # resurrect this one. Retry once (transient WAF hiccup),
+                        # then let the player skip the gap instead of dying.
+                        attempts = getattr(request, "_dead_image_attempts", 0)
+                        if attempts < 1:
+                            request._dead_image_attempts = attempts + 1
+                            try:
+                                resp.release()
+                            except Exception:
+                                pass
+                            await asyncio.sleep(0.5)
+                            return await self._proxy_stream(
+                                request,
+                                stream_url,
+                                stream_headers,
+                                bypass_warp=bypass_warp,
+                                forced_proxy=forced_proxy,
+                                force_direct=force_direct,
+                                extractor_key=extractor_key,
+                                stream_key=stream_key,
+                            )
+                        logger.warning(
+                            "Dead image segment (%d) after retry: %s",
+                            resp.status,
+                            segment_short,
+                        )
+                        return await self._unrecoverable_segment_response(
+                            request, stream_url, f"upstream {resp.status}"
+                        )
+
                     if resp.status == 403:
                         # Cloudflare can reject aiohttp's TLS fingerprint even
                         # through WARP. Probe once with browser impersonation;
@@ -1784,6 +2010,7 @@ class HLSProxyStreamingMixin:
                                 if coalesce_future is not None and resp.status == 200:
                                     coalesce_future.set_result((unwrapped, dict(img_headers)))
                                 # Full buffered body: always 200, never echo 206.
+                                self._remember_image_segment(request, unwrapped)
                                 return web.Response(body=unwrapped, status=200, headers=img_headers)
                             logger.warning(
                                 "Dropped non-video static image segment (%d bytes, no TS sync byte) [%s]",
@@ -1892,6 +2119,24 @@ class HLSProxyStreamingMixin:
 
                 if manifest_content:
                     logger.info(f"📄 HLS manifest detected: {stream_url}")
+                    # Una media playlist vuota (zero segmenti) è un glitch
+                    # temporaneo dell'edge upstream: relayarla come 200 fa
+                    # morire la sessione sui player rigidi (VLC: "playlist
+                    # Start/End 0/0"). 503 = il player riprova il fetch.
+                    if "#EXT-X-STREAM-INF" not in manifest_content and "#EXTINF" not in manifest_content:
+                        logger.warning(
+                            "Empty media playlist from upstream, returning 503: %s [%s]",
+                            stream_url,
+                            log_context(session_proxy or forced_proxy),
+                        )
+                        return web.Response(
+                            status=503,
+                            text="Upstream returned an empty playlist, retry",
+                            headers={
+                                "Content-Type": "text/plain; charset=utf-8",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        )
                     if is_premium_manifest:
                         manifest_content = decrypt_premium_playlist(manifest_content, stream_url)
                     proxy_base = get_public_base_url(request)
