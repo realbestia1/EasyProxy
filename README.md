@@ -47,7 +47,9 @@ EasyProxy plus solvers is fully supported on Android via Termux + Ubuntu proot.
 
 The setup supports proot-distro 5 and earlier releases, and installs Python dependencies in an isolated virtual environment at `/root/EasyProxy/.venv`.
 
-For Termux, full functionality requires a 64-bit Android device. On 32-bit devices, some components and solvers may not work.
+For Termux, full functionality (Chromium, ChromeDriver, Xvfb, FlareSolverr, FFmpeg, Tor, and Node 26 runners) requires a **64-bit (`arm64` / `amd64`)** device:
+- **32-bit ARM (`armhf` / `armv7`)**: base mode only (HTTP proxy, FFmpeg, Tor, and WARP/WireGuard). Local browser solvers (Turnstile / FlareSolverr / Chromium) and Node 26 (`happy-dom`) are unavailable; you can still point `FLARESOLVERR_API_URL` in `.env` to an external FlareSolverr instance.
+- **32-bit x86 (`i386` / `i686`)**: unsupported (`proot-distro` Ubuntu has no `386` image).
 
 The setup also installs `wireproxy` (arm64/armv7) and the pinned WARP registration
 script inside the Ubuntu guest, so Cloudflare WARP and the NordVPN/custom WireGuard
