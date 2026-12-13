@@ -114,7 +114,7 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
             apt-get update -y
         fi
         echo "[INFO] Inside Ubuntu: Installing Chromium and ChromeDriver..."
-        apt-get install -y --no-install-recommends --fix-missing chromium chromium-driver
+        apt-get install -y --no-install-recommends --fix-missing chromium chromium-driver libgl1-mesa-dri
         if command -v chromedriver >/dev/null 2>&1; then
             mkdir -p /app
             ln -sf "$(command -v chromedriver)" /app/chromedriver

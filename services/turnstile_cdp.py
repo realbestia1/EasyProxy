@@ -16,6 +16,7 @@ import asyncio
 import atexit
 import base64
 import email.utils
+import glob
 import json
 import logging
 import os
@@ -452,7 +453,10 @@ async def _ensure_display() -> str | None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            await asyncio.sleep(0.5)
+            for _ in range(10):
+                await asyncio.sleep(0.25)
+                if proc.poll() is not None or _display_alive(display):
+                    break
             if proc.poll() is None and _display_alive(display):
                 _XVFB_PROCESS = proc
                 _XVFB_DISPLAY = display
@@ -624,6 +628,24 @@ async def launch_browser(
     _clean_profile(profile)
     _configure_profile_dns(profile, proxy)
     ua = _build_user_agent(chrome)
+    use_mesa_llvmpipe = (
+        sys.platform.startswith("linux")
+        and (
+            "proot" in os.uname().release.lower()
+            or "android" in os.uname().release.lower()
+            or os.path.exists("/system/bin/app_process")
+        )
+        and bool(
+            glob.glob("/usr/lib/*/dri/swrast_dri.so")
+            or os.path.exists("/usr/lib/dri/swrast_dri.so")
+        )
+    )
+    if use_mesa_llvmpipe:
+        # SwiftShader Subzero JIT segfaults (exit 11) inside Android proot;
+        # Mesa llvmpipe via ANGLE GL + software compositing avoids it cleanly.
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        env["GALLIUM_DRIVER"] = "llvmpipe"
+
     cmd = [chrome]
     if headless:
         # Headless advertises HeadlessChrome: keep the client hint set coherent.
@@ -639,8 +661,6 @@ async def launch_browser(
         f"--user-data-dir={profile}",
         "--no-first-run",
         "--no-default-browser-check",
-        # WebGL must work: Cloudflare fingerprints its absence.
-        "--enable-unsafe-swiftshader",
         "--disable-background-timer-throttling",
         "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
@@ -651,6 +671,17 @@ async def launch_browser(
         "--disable-component-extensions-with-background-pages",
         "--autoplay-policy=no-user-gesture-required",
     ])
+    if use_mesa_llvmpipe:
+        cmd.extend([
+            "--use-gl=angle",
+            "--use-angle=gl",
+            "--ignore-gpu-blocklist",
+            "--disable-gpu-compositing",
+            "--disable-accelerated-2d-canvas",
+        ])
+    else:
+        # WebGL must work: Cloudflare fingerprints its absence.
+        cmd.append("--enable-unsafe-swiftshader")
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         cmd.append("--no-sandbox")
     if proxy:
@@ -778,6 +809,7 @@ async def _response_json(cdp, request_id, session_id) -> dict | None:
 
 
 _INJECT_PRELOAD = (
+    "if (!/cloudflare/i.test(location.hostname)) {"
     "try { Object.defineProperty(window, 'top', { get: () => ({}) }); } catch(e) {}"
     "; try {"
     "  const _OrigDate = window.Date;"
@@ -808,6 +840,7 @@ _INJECT_PRELOAD = (
     "    }"
     "  } catch(e) {}"
     "}, 400);"
+    "}"
 )
 
 
@@ -826,6 +859,7 @@ async def _drive(
     navigating straight to ``page_url`` makes the player bounce to xstream.to.
     """
     cdp = _CDP(ws)
+    setup_tasks: set[asyncio.Task] = set()
     try:
         target = await cdp.send("Target.createTarget", {"url": "about:blank"})
         attached = await cdp.send(
@@ -833,16 +867,18 @@ async def _drive(
             {"targetId": target["targetId"], "flatten": True},
         )
         sid = attached["sessionId"]
-        await cdp.send("Page.enable", {}, sid)
-        # Prevent "This player only works when embedded" and mock expired JWPlayer key dates
-        try:
-            await cdp.send(
-                "Page.addScriptToEvaluateOnNewDocument",
-                {"source": _INJECT_PRELOAD},
-                sid,
-            )
-        except Exception as e:
-            logger.debug("Turnstile solver: addScriptToEvaluateOnNewDocument failed: %r", e)
+        await cdp.send("Page.enable", {}, sid, timeout=40.0)
+        inject_preload = not (mode == "premium" and parent_url)
+        if inject_preload:
+            # Prevent "This player only works when embedded" and mock expired JWPlayer key dates
+            try:
+                await cdp.send(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    {"source": _INJECT_PRELOAD},
+                    sid,
+                )
+            except Exception as e:
+                logger.debug("Turnstile solver: addScriptToEvaluateOnNewDocument failed: %r", e)
         # Same-origin players are not OOPIFs: their POST would surface here.
         await cdp.send("Network.enable", {}, sid)
         try:
@@ -863,36 +899,66 @@ async def _drive(
         iframe_host = _host_of(page_url) if parent_url else ""
         child_sessions: dict[str, str] = {}
 
-        async def _enable_child(child_sid: str) -> None:
+        def _drop_session(dead_sid: str) -> None:
+            for tid, csid in list(child_sessions.items()):
+                if csid == dead_sid:
+                    child_sessions.pop(tid, None)
+
+        async def _enable_child(child_sid: str, info: dict | None = None) -> None:
             # Runtime.enable is a known CDP detection vector; evaluate works
-            # without it.
-            for domain in ("Network.enable", "Page.enable", "Log.enable"):
+            # without it. Abort fast on detached sessions so dying ad iframes
+            # cannot stall the event loop.
+            target_url = (info or {}).get("url") or ""
+            is_player = bool(info and _is_player_target(info, iframe_host))
+            domains = ("Network.enable", "Page.enable", "Log.enable") if is_player else ("Network.enable", "Page.enable")
+            for domain in domains:
                 try:
-                    await cdp.send(domain, {}, child_sid)
+                    await cdp.send(domain, {}, child_sid, timeout=5.0)
                 except Exception as e:
                     logger.debug("Turnstile solver: %s failed: %r", domain, e)
+                    if _is_stale_session(e):
+                        _drop_session(child_sid)
+                        return
             try:
                 await cdp.send(
                     "Target.setAutoAttach",
                     {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
                     child_sid,
-                )
-            except Exception:
-                pass
-            try:
-                await cdp.send(
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    {"source": _INJECT_PRELOAD},
-                    child_sid,
-                )
-            except Exception:
-                pass
-            try:
-                await cdp.send(
-                    "Emulation.setFocusEmulationEnabled", {"enabled": True}, child_sid
+                    timeout=5.0,
                 )
             except Exception as e:
-                logger.debug("Turnstile solver: focus emulation failed: %r", e)
+                if _is_stale_session(e):
+                    _drop_session(child_sid)
+                    return
+            if inject_preload and "cloudflare" not in target_url:
+                try:
+                    await cdp.send(
+                        "Page.addScriptToEvaluateOnNewDocument",
+                        {"source": _INJECT_PRELOAD},
+                        child_sid,
+                        timeout=5.0,
+                    )
+                except Exception as e:
+                    if _is_stale_session(e):
+                        _drop_session(child_sid)
+                        return
+            if is_player:
+                try:
+                    await cdp.send(
+                        "Emulation.setFocusEmulationEnabled",
+                        {"enabled": True},
+                        child_sid,
+                        timeout=5.0,
+                    )
+                except Exception as e:
+                    logger.debug("Turnstile solver: focus emulation failed: %r", e)
+
+        def _spawn_enable_child(child_sid: str, info: dict | None = None) -> None:
+            task = asyncio.create_task(_enable_child(child_sid, info))
+            setup_tasks.add(task)
+            task.add_done_callback(
+                lambda t: (setup_tasks.discard(t), t.exception() if not t.cancelled() else None)
+            )
 
         if parent_url:
             # The OOPIF is reported before it navigates: discovery lets us
@@ -940,15 +1006,26 @@ async def _drive(
                     info = params.get("targetInfo", {})
                     tid = info.get("targetId") or ""
                     new_sid = params.get("sessionId")
-                    if not new_sid or info.get("type") not in ("iframe", "page"):
+                    if not new_sid or new_sid == sid or info.get("type") not in ("iframe", "page"):
                         continue
                     if tid:
                         child_sessions[tid] = new_sid
                     # The POST/JSON the gate releases arrives on this session.
-                    await _enable_child(new_sid)
                     if _is_player_target(info, iframe_host):
+                        await _enable_child(new_sid, info)
                         iframe_sid = new_sid
                         player_seen = True
+                    else:
+                        _spawn_enable_child(new_sid, info)
+                elif method == "Target.detachedFromTarget":
+                    dead_sid = params.get("sessionId")
+                    dead_tid = params.get("targetId")
+                    if dead_tid:
+                        child_sessions.pop(dead_tid, None)
+                    if dead_sid:
+                        _drop_session(dead_sid)
+                        if dead_sid == iframe_sid:
+                            iframe_sid = None
                 elif method == "Target.targetInfoChanged":
                     info = params.get("targetInfo", {})
                     tid = info.get("targetId") or ""
@@ -961,7 +1038,7 @@ async def _drive(
                             new_sid = attached_child.get("sessionId")
                             if new_sid:
                                 child_sessions[tid] = new_sid
-                                await _enable_child(new_sid)
+                                await _enable_child(new_sid, info)
                                 iframe_sid = new_sid
                                 player_seen = True
                                 logger.info(
@@ -1072,10 +1149,12 @@ async def _drive(
                             "Runtime.evaluate",
                             {"expression": "navigator.userAgent", "returnByValue": True},
                             iframe_sid,
+                            timeout=5.0,
                         )
                         actual_ua = (res_ua.get("result", {}) or {}).get("value") or None
                     except Exception as e:
                         if _is_stale_session(e):
+                            _drop_session(iframe_sid)
                             iframe_sid = None
                         logger.debug("Turnstile solver: UA probe failed: %r", e)
                 # Non-gated variant: the config already carries the signed URL.
@@ -1087,10 +1166,12 @@ async def _drive(
                             "Runtime.evaluate",
                             {"expression": _READ_ECONFIG, "returnByValue": True},
                             iframe_sid,
+                            timeout=5.0,
                         )
                         encoded = plain.get("result", {}).get("value")
                     except Exception as e:
                         if _is_stale_session(e):
+                            _drop_session(iframe_sid)
                             iframe_sid = None
                         logger.debug("Turnstile solver: _econfig read failed: %r", e)
                         encoded = None
@@ -1125,11 +1206,14 @@ async def _drive(
                                 "Runtime.evaluate",
                                 {"expression": _FIND_WIDGET, "returnByValue": True},
                                 psid,
+                                timeout=5.0,
                             )
                             raw = probe.get("result", {}).get("value")
                         except Exception as e:
-                            if _is_stale_session(e) and psid == iframe_sid:
-                                iframe_sid = None
+                            if _is_stale_session(e):
+                                _drop_session(psid)
+                                if psid == iframe_sid:
+                                    iframe_sid = None
                             logger.debug("Turnstile solver: widget probe failed: %r", e)
                             raw = None
                         if raw:
@@ -1167,10 +1251,13 @@ async def _drive(
                             "Runtime.evaluate",
                             {"expression": _READ_STREAM_URL, "returnByValue": True},
                             probe_sid,
+                            timeout=5.0,
                         )
                     except Exception as e:
-                        if _is_stale_session(e) and probe_sid == iframe_sid:
-                            iframe_sid = None
+                        if _is_stale_session(e):
+                            _drop_session(probe_sid)
+                            if probe_sid == iframe_sid:
+                                iframe_sid = None
                         logger.debug(
                             "Turnstile solver: stream URL probe failed: %r", e
                         )
@@ -1239,4 +1326,6 @@ async def _drive(
         )
         return None
     finally:
+        for task in list(setup_tasks):
+            task.cancel()
         await cdp.close()
