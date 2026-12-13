@@ -336,6 +336,27 @@ if [ -f .env ]; then
     set +a
 fi
 
+# Force Cloudflare DNS for every process (Chromium, Node, FlareSolverr) unless
+# opted out via EASYPROXY_DNS_SERVERS=system|off|0|false, mirroring entrypoint.sh.
+dns_choice="$(printf '%s' "${EASYPROXY_DNS_SERVERS:-}" | tr '[:upper:]' '[:lower:]')"
+if [ "$dns_choice" != "system" ] && [ "$dns_choice" != "off" ] && \
+   [ "$dns_choice" != "0" ] && [ "$dns_choice" != "false" ] && \
+   [ -w /etc/resolv.conf ]; then
+    if "$VENV_PYTHON" - <<'PY' >/dev/null 2>&1
+import dns.resolver
+r = dns.resolver.Resolver(configure=False)
+r.nameservers = ["1.1.1.1"]
+r.lifetime = 3
+r.resolve("cloudflare.com", "A")
+PY
+    then
+        printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\noptions timeout:2 attempts:2\n' > /etc/resolv.conf
+        echo "DNS: Cloudflare (1.1.1.1, 1.0.0.1)."
+    else
+        echo "DNS: Cloudflare unreachable from this network; keeping current resolver."
+    fi
+fi
+
 PORT=${PORT:-7860}
 if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
     echo "[FATAL] Invalid PORT value: $PORT"

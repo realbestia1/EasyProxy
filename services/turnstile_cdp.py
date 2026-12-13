@@ -266,6 +266,36 @@ def _clean_profile(path: str) -> None:
             pass
 
 
+def _configure_profile_dns(profile: str, proxy: str | None) -> None:
+    """Keep direct browser DNS aligned with Cloudflare DNS (bypasses ISP NXDOMAIN)."""
+    import config
+
+    local_state_path = os.path.join(profile, "Local State")
+    try:
+        with open(local_state_path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    servers = config.get_dns_servers()
+    if not proxy and any(s in {"1.1.1.1", "1.0.0.1"} for s in servers):
+        state["dns_over_https"] = {
+            "mode": "secure",
+            "templates": "https://cloudflare-dns.com/dns-query{?dns}",
+        }
+    else:
+        # Never bypass a configured proxy's DNS, and honor EASYPROXY_DNS_SERVERS=system|off.
+        state["dns_over_https"] = {"mode": "off"}
+
+    try:
+        with open(local_state_path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+    except OSError:
+        pass
+
+
 def _kill_profile_chrome(profile: str) -> None:
     """Kill a leftover Chromium still holding ``profile`` (it blocks the new one)."""
     if os.name != "nt":
@@ -595,6 +625,7 @@ async def launch_browser(
     # the new one exit before writing DevToolsActivePort.
     _kill_profile_chrome(profile)
     _clean_profile(profile)
+    _configure_profile_dns(profile, proxy)
     ua = _build_user_agent(chrome)
     cmd = [chrome]
     if headless:
