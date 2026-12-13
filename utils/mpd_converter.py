@@ -841,16 +841,18 @@ class MPDToHLSConverter:
                                                     d = int(s.get('d'))
                                                     r_rep = int(s.get('r', '0'))
                                                     if d > 0:
-                                                        duration_samples_sec.append(d / r_timescale)
+                                                        duration_samples_sec.extend(
+                                                            [d / r_timescale] * min(r_rep + 1, MAX_LIVE_SEGMENTS)
+                                                        )
                                                     if last_t is not None:
-                                                        last_t += d * r_rep
+                                                        last_t += d * (r_rep + 1)
                                                         last_d = d
                                                 if first_t is not None:
                                                     first_seg_time_sec = first_t / r_timescale
                                                     if first_seg_time_sec > global_first_time_sec:
                                                         global_first_time_sec = first_seg_time_sec
                                                 if last_t is not None:
-                                                    last_seg_time_sec = (last_t + last_d) / r_timescale
+                                                    last_seg_time_sec = last_t / r_timescale
                                                     if last_seg_time_sec > global_last_time_sec:
                                                         global_last_time_sec = last_seg_time_sec
 
