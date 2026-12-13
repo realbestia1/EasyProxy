@@ -336,12 +336,8 @@ if [ -f .env ]; then
     set +a
 fi
 
-# Force Cloudflare DNS for every process (Chromium, Node, FlareSolverr) unless
-# opted out via EASYPROXY_DNS_SERVERS=system|off|0|false, mirroring entrypoint.sh.
-dns_choice="$(printf '%s' "${EASYPROXY_DNS_SERVERS:-}" | tr '[:upper:]' '[:lower:]')"
-if [ "$dns_choice" != "system" ] && [ "$dns_choice" != "off" ] && \
-   [ "$dns_choice" != "0" ] && [ "$dns_choice" != "false" ] && \
-   [ -w /etc/resolv.conf ]; then
+# Force Cloudflare DNS for every process (Chromium, Node, FlareSolverr), mirroring entrypoint.sh.
+if [ -w /etc/resolv.conf ]; then
     if "$VENV_PYTHON" - <<'PY' >/dev/null 2>&1
 import dns.resolver
 r = dns.resolver.Resolver(configure=False)

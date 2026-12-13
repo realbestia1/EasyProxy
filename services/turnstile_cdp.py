@@ -268,8 +268,6 @@ def _clean_profile(path: str) -> None:
 
 def _configure_profile_dns(profile: str, proxy: str | None) -> None:
     """Keep direct browser DNS aligned with Cloudflare DNS (bypasses ISP NXDOMAIN)."""
-    import config
-
     local_state_path = os.path.join(profile, "Local State")
     try:
         with open(local_state_path, encoding="utf-8") as fh:
@@ -279,14 +277,13 @@ def _configure_profile_dns(profile: str, proxy: str | None) -> None:
     except (OSError, ValueError):
         state = {}
 
-    servers = config.get_dns_servers()
-    if not proxy and any(s in {"1.1.1.1", "1.0.0.1"} for s in servers):
+    if not proxy:
         state["dns_over_https"] = {
             "mode": "secure",
             "templates": "https://cloudflare-dns.com/dns-query{?dns}",
         }
     else:
-        # Never bypass a configured proxy's DNS, and honor EASYPROXY_DNS_SERVERS=system|off.
+        # Never bypass a configured proxy's DNS.
         state["dns_over_https"] = {"mode": "off"}
 
     try:

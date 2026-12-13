@@ -882,12 +882,7 @@ PORT = int(os.environ.get("PORT", 7860))
 
 
 def get_dns_servers() -> tuple[str, ...]:
-    """DNS resolvers for direct traffic: Cloudflare unless overridden."""
-    raw = os.environ.get("EASYPROXY_DNS_SERVERS", "").strip()
-    if raw.lower() in {"system", "off", "0", "false"}:
-        return ()
-    if raw:
-        return tuple(part.strip() for part in raw.split(",") if part.strip())
+    """DNS resolvers for direct traffic: Cloudflare."""
     return ("1.1.1.1", "1.0.0.1")
 
 
