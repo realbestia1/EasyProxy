@@ -54,6 +54,10 @@ apt-get clean
 log "Termux packages installed."
 
 info "Phase 2/6: Setting up Ubuntu environment..."
+HOST_ARCH="$(uname -m)"
+if [ "$HOST_ARCH" = "i386" ] || [ "$HOST_ARCH" = "i686" ]; then
+    err "32-bit x86 ($HOST_ARCH) is unsupported: Ubuntu proot-distro provides armv7, arm64, and amd64 only."
+fi
 PROOT_DISTRO_VERSION="$(proot-distro --version 2>/dev/null || true)"
 if [[ "$PROOT_DISTRO_VERSION" =~ ([0-9]+)(\.|$) ]] && (( BASH_REMATCH[1] >= 5 )); then
     # proot-distro v5 installs OCI images instead of the legacy distribution
@@ -202,15 +206,19 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
     FLARESOLVERR_VERSION="3.5.2"
     FLARESOLVERR_DIR="/opt/flaresolverr"
     FLARESOLVERR_STAMP="${FLARESOLVERR_DIR}/.ep_version"
-    if [ ! -f "${FLARESOLVERR_DIR}/src/flaresolverr.py" ] || [ "$(cat "$FLARESOLVERR_STAMP" 2>/dev/null || true)" != "$FLARESOLVERR_VERSION" ]; then
-        echo "[INFO] Inside Ubuntu: Installing FlareSolverr v${FLARESOLVERR_VERSION}..."
-        rm -rf "$FLARESOLVERR_DIR"
-        git clone --depth 1 --branch "v${FLARESOLVERR_VERSION}" \
-            https://github.com/FlareSolverr/FlareSolverr.git "$FLARESOLVERR_DIR"
-        rm -rf "${FLARESOLVERR_DIR}/.git"
-        printf '%s\n' "$FLARESOLVERR_VERSION" > "$FLARESOLVERR_STAMP"
+    if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "arm64" ]; then
+        if [ ! -f "${FLARESOLVERR_DIR}/src/flaresolverr.py" ] || [ "$(cat "$FLARESOLVERR_STAMP" 2>/dev/null || true)" != "$FLARESOLVERR_VERSION" ]; then
+            echo "[INFO] Inside Ubuntu: Installing FlareSolverr v${FLARESOLVERR_VERSION}..."
+            rm -rf "$FLARESOLVERR_DIR"
+            git clone --depth 1 --branch "v${FLARESOLVERR_VERSION}" \
+                https://github.com/FlareSolverr/FlareSolverr.git "$FLARESOLVERR_DIR"
+            rm -rf "${FLARESOLVERR_DIR}/.git"
+            printf '%s\n' "$FLARESOLVERR_VERSION" > "$FLARESOLVERR_STAMP"
+        else
+            echo "[INFO] FlareSolverr v${FLARESOLVERR_VERSION} already installed."
+        fi
     else
-        echo "[INFO] FlareSolverr v${FLARESOLVERR_VERSION} already installed."
+        echo "[WARN] Skipping local FlareSolverr install on 32-bit (${ARCH})."
     fi
 
     EP_DIR="/root/EasyProxy"
@@ -235,8 +243,10 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
     echo "[INFO] Upgrading pip in the virtual environment..."
     "$VENV_PYTHON" -m pip install --no-cache-dir --upgrade pip setuptools wheel
 
-    echo "[INFO] Installing FlareSolverr requirements..."
-    "$VENV_PYTHON" -m pip install --no-cache-dir -r "${FLARESOLVERR_DIR}/requirements.txt"
+    if [ -f "${FLARESOLVERR_DIR}/requirements.txt" ]; then
+        echo "[INFO] Installing FlareSolverr requirements..."
+        "$VENV_PYTHON" -m pip install --no-cache-dir -r "${FLARESOLVERR_DIR}/requirements.txt"
+    fi
 
     echo "[INFO] Installing EasyProxy requirements..."
     cd "$EP_DIR"
@@ -650,8 +660,8 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'FINAL_VERIFY'
         verify_file "DriverMarker" "/app/chromedriver" 1
         verify_file "happy-dom" "/root/EasyProxy/node_modules/happy-dom/package.json" 1
         verify_file "undici" "/root/EasyProxy/node_modules/undici/package.json" 1
+        verify_file "FlareSolverr" "/opt/flaresolverr/src/flaresolverr.py" 1
     fi
-    verify_file "FlareSolverr" "/opt/flaresolverr/src/flaresolverr.py" 1
 
     if [ "$failures" -ne 0 ]; then
         echo "[FATAL] Final verification failed: $failures required component(s) are unavailable." >&2
