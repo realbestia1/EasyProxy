@@ -41,9 +41,9 @@ VAVOO_MIRROR_DOMAINS = (
     "geil.win",
 )
 _BASE_SITES = ["https://voltop.net", "https://vavoo.net", "https://kool.to", "https://kool.ws"]
-# API v2 (/live/resolve?url=): link /live/play/<id>, nessuna firma richiesta.
+# API v2 (/live/resolve?url=): link /live/play/<id> e /live2/play3/<id>.m3u8, nessuna firma richiesta.
 _V2_BASE_SITES = ["https://voltop.net", "https://vavoo.net", "https://geil.to", "https://kool.to", "https://kool.ws"]
-_V2_LINK_RE = re.compile(r"/live/play/[^/?#]+", re.IGNORECASE)
+_V2_LINK_RE = re.compile(r"/live\d*/play\d*/([^/?#.]+)", re.IGNORECASE)
 _LANGUAGE = "de"
 _REGION = "DE"
 
@@ -315,7 +315,10 @@ class VavooExtractor(BaseExtractor):
 
     async def _resolve_via_mediahubmx(self, url: str) -> Optional[str]:
         """Resolve vavoo URL to stream URL via mediahubmx-resolve.json."""
-        if _V2_LINK_RE.search(url):
+        v2_match = _V2_LINK_RE.search(url)
+        if v2_match:
+            if not re.search(r"/live/play/[^/?#.]+$", url, re.IGNORECASE):
+                url = f"https://vavoo.to/live/play/{v2_match.group(1)}"
             return await self._resolve_via_v2(url)
         # Normalize /watch?live=X to /vavoo-iptv/play/X
         if "/watch" in url:
