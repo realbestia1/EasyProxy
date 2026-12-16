@@ -24,9 +24,10 @@ class AssetFetchError(ValueError):
     ``status`` lets the service answer with a meaningful HTTP status.
     """
 
-    def __init__(self, message: str, status: int = 502):
+    def __init__(self, message: str, status: int = 502, upstream_status: int | None = None):
         super().__init__(message)
         self.status = status
+        self.upstream_status = upstream_status
 
 
 def _proxy_settings(proxy: str):
@@ -99,6 +100,7 @@ async def download_asset(
                         raise AssetFetchError(
                             f"upstream HTTP {response.status} ({route})",
                             502,
+                            upstream_status=response.status,
                         )
                     content_length = response.headers.get("Content-Length")
                     if content_length:

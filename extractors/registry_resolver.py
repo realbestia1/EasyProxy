@@ -343,6 +343,10 @@ _ENTRIES = (
            ),
            url_proxy="url", host_proxy="url", key_name="abyss",
            host_build_name="abyss", proxy_extractor_name="abyss"),
+    _Entry("partite", PartiteExtractor, hosts=("partite", "pcc", "partitecc"),
+           match=_host_endswith("partite.cc"),
+           url_proxy="url", host_proxy="url", key_name="partite",
+           proxy_extractor_name="partite"),
 )
 
 _BY_NAME = {entry.name: entry for entry in _ENTRIES}
@@ -389,6 +393,11 @@ async def resolve_extractor(self, url: str, request_headers: dict, host: str = N
         # altrimenti finirebbe nel generic con un token legato all'IP/scaduto.
         if _FCTV33_MARKER.search(url):
             return _instance(self, _BY_NAME["fctv33"], request_headers, bypass_warp, url=url)
+
+        # Partite.cc /hls/*.m3u8 URLs must resolve to PartiteExtractor before the
+        # generic media-extension shortcut so 410/proactive re-extract mints a fresh grant.
+        if (parsed_url.hostname or "").lower().endswith("partite.cc"):
+            return _instance(self, _BY_NAME["partite"], request_headers, bypass_warp, url=url)
 
         # ✅ NUOVO: Salta estrattori specifici se l'URL sembra già un link diretto a un media
         # (evita di provare a estrarre un .mp4 come se fosse una pagina HTML)

@@ -170,6 +170,9 @@ async def prepare_audio_data(body: dict, request: web.Request) -> dict:
     if not sessions.valid(token):
         raise DualServiceError(401, "DUAL session required")
     routing = from_values(request.query, body)
+    proxy = request.app.get("proxy") if request.app is not None else None
+    if proxy is not None and hasattr(proxy, "refresh_dual_audio_source"):
+        audio.set_refresher(proxy.refresh_dual_audio_source)
     try:
         hid = await audio.register(
             playlist=str(body.get("playlist") or ""),
@@ -179,6 +182,8 @@ async def prepare_audio_data(body: dict, request: web.Request) -> dict:
             base_url=str(body.get("baseUrl") or ""),
             headers=body.get("headers") if isinstance(body.get("headers"), dict) else {},
             routing=routing,
+            orig_url=str(body.get("origUrl") or ""),
+            extractor_name=str(body.get("extractor_name") or ""),
         )
         metadata = audio.metadata(hid)
         for url in (metadata["segs"][0], metadata["segs"][-1]):
