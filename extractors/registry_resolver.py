@@ -394,9 +394,14 @@ async def resolve_extractor(self, url: str, request_headers: dict, host: str = N
         if _FCTV33_MARKER.search(url):
             return _instance(self, _BY_NAME["fctv33"], request_headers, bypass_warp, url=url)
 
-        # Partite.cc /hls/*.m3u8 URLs must resolve to PartiteExtractor before the
-        # generic media-extension shortcut so 410/proactive re-extract mints a fresh grant.
-        if (parsed_url.hostname or "").lower().endswith("partite.cc"):
+        # Unsigned Partite.cc /hls/s.../playlist.m3u8 URLs must resolve to
+        # PartiteExtractor before _MEDIA_EXTENSIONS, whereas already-signed
+        # /hls/p/<exp>/<sig>/... sub-playlists must go to GenericHLSExtractor.
+        if (
+            (parsed_url.hostname or "").lower().endswith("partite.cc")
+            and "/hls/" in (parsed_url.path or "").lower()
+            and "/hls/p/" not in (parsed_url.path or "").lower()
+        ):
             return _instance(self, _BY_NAME["partite"], request_headers, bypass_warp, url=url)
 
         # ✅ NUOVO: Salta estrattori specifici se l'URL sembra già un link diretto a un media
