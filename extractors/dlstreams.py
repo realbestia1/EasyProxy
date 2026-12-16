@@ -247,6 +247,7 @@ async def premium_playlist_token(
                 token_query += f"&tk={urllib.parse.quote(ticket)}"
             token_url = f"{edge}{PREMIUM_TOKEN_PATH}?{token_query}"
             data = None
+            rejected_auth = False
             async with session.get(
                 token_url,
                 headers=token_headers,
@@ -255,6 +256,8 @@ async def premium_playlist_token(
                 if resp.status == 200:
                     data = await resp.json(content_type=None)
                 else:
+                    if resp.status in (401, 403):
+                        rejected_auth = True
                     logger.debug(
                         "DLStreams: premium token for %s -> HTTP %s", slug, resp.status
                     )
@@ -265,11 +268,21 @@ async def premium_playlist_token(
                 )
                 if status == 200 and body:
                     data = json.loads(body)
+                elif status in (401, 403):
+                    rejected_auth = True
             if data is None:
-                return cached[0] if cached else None
+                if rejected_auth or not cached or cached[1] <= now:
+                    _premium_tokens.pop(key, None)
+                    if rejected_auth and ticket:
+                        _premium_tickets.pop(key, None)
+                    return None
+                return cached[0]
         except Exception as exc:
             logger.debug("DLStreams: premium token for %s failed: %s", slug, exc)
-            return cached[0] if cached else None
+            if cached and cached[1] > now:
+                return cached[0]
+            _premium_tokens.pop(key, None)
+            return None
 
         token = str((data or {}).get("token") or "").strip()
         if not token:
@@ -875,42 +888,46 @@ class DLStreamsExtractor(BaseExtractor):
         )
         cached_ticket = _premium_tickets.get(ticket_key)
         if cached_ticket and cached_ticket[1] > time.monotonic():
-            premium_ticket = cached_ticket[0]
-        else:
-            solve_started = time.monotonic()
-            # The embedding player page: loading dembed.st directly serves a
-            # stub without the Turnstile widget.
-            solution = await self._solve_premium_ticket(
-                iframe_src, parent_url=parent_url
+            tokenized_cached = await self._with_premium_token(
+                session, stream_url, playback_headers, ticket=cached_ticket[0]
             )
-            # Chromium runs outside the extraction budget: hand the remaining
-            # work the time the solver consumed.
-            deadline += time.monotonic() - solve_started
-            if solution:
-                premium_ticket = solution.get("ticket")
-                solver_ua = solution.get("_solver_user_agent")
-                if solver_ua:
-                    playback_headers["User-Agent"] = solver_ua
-                if premium_ticket:
-                    _premium_tickets[ticket_key] = (
-                        premium_ticket,
-                        _premium_ticket_deadline(premium_ticket),
-                    )
-                token = solution.get("token")
-                k = solution.get("k")
-                ttl = float(solution.get("ttl") or 0) or PREMIUM_TOKEN_DEFAULT_TTL
-                if token:
-                    _premium_tokens[ticket_key] = (
-                        token,
-                        time.monotonic() + max(PREMIUM_TOKEN_MIN_TTL, ttl) * PREMIUM_TOKEN_RENEW_FRACTION,
-                    )
-                    if k:
-                        try:
-                            if len(_premium_segment_keys) >= _PREMIUM_SEGMENT_KEYS_MAX:
-                                _premium_segment_keys.pop(next(iter(_premium_segment_keys)))
-                            _premium_segment_keys[token] = _b64url_decode(k)
-                        except Exception as e:
-                            logger.debug("DLStreams: failed decoding segment key: %s", e)
+            if tokenized_cached != stream_url and "t=" in tokenized_cached:
+                return tokenized_cached, deadline
+            _premium_tickets.pop(ticket_key, None)
+        solve_started = time.monotonic()
+        # The embedding player page: loading dembed.st directly serves a
+        # stub without the Turnstile widget.
+        solution = await self._solve_premium_ticket(
+            iframe_src, parent_url=parent_url
+        )
+        # Chromium runs outside the extraction budget: hand the remaining
+        # work the time the solver consumed.
+        deadline += time.monotonic() - solve_started
+        if solution:
+            premium_ticket = solution.get("ticket")
+            solver_ua = solution.get("_solver_user_agent")
+            if solver_ua:
+                playback_headers["User-Agent"] = solver_ua
+            if premium_ticket:
+                _premium_tickets[ticket_key] = (
+                    premium_ticket,
+                    _premium_ticket_deadline(premium_ticket),
+                )
+            token = solution.get("token")
+            k = solution.get("k")
+            ttl = float(solution.get("ttl") or 0) or PREMIUM_TOKEN_DEFAULT_TTL
+            if token:
+                _premium_tokens[ticket_key] = (
+                    token,
+                    time.monotonic() + max(PREMIUM_TOKEN_MIN_TTL, ttl) * PREMIUM_TOKEN_RENEW_FRACTION,
+                )
+                if k:
+                    try:
+                        if len(_premium_segment_keys) >= _PREMIUM_SEGMENT_KEYS_MAX:
+                            _premium_segment_keys.pop(next(iter(_premium_segment_keys)))
+                        _premium_segment_keys[token] = _b64url_decode(k)
+                    except Exception as e:
+                        logger.debug("DLStreams: failed decoding segment key: %s", e)
         return (
             await self._with_premium_token(
                 session, stream_url, playback_headers, ticket=premium_ticket
