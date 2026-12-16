@@ -148,6 +148,33 @@ class SportsonlineExtractor(BaseExtractor):
                 copied_headers[output_name] = value
         return copied_headers
 
+    @staticmethod
+    def _default_client_hints(user_agent: str) -> dict[str, str]:
+        """Browser client hints consistent with the given User-Agent.
+
+        Since 15/12/2026 the xstream/dynprayer player used by Sportsonline
+        rejects iframe requests carrying no sec-ch-ua hints (nginx 403 with
+        a "domain protected" error page). Non-browser callers such as ffmpeg
+        or curl never send them, so default to values matching the UA in use.
+        """
+        version_match = re.search(r"Chrome/(\d+)", user_agent)
+        chrome_version = version_match.group(1) if version_match else "124"
+        if "Android" in user_agent or "Mobile" in user_agent:
+            platform, mobile = '"Android"', "?1"
+        elif "iPhone" in user_agent or "iPad" in user_agent:
+            platform, mobile = '"iOS"', "?1"
+        elif "Mac OS X" in user_agent:
+            platform, mobile = '"macOS"', "?0"
+        elif "X11" in user_agent or "Linux" in user_agent:
+            platform, mobile = '"Linux"', "?0"
+        else:
+            platform, mobile = '"Windows"', "?0"
+        return {
+            "sec-ch-ua": f'"Chromium";v="{chrome_version}", "Google Chrome";v="{chrome_version}"',
+            "sec-ch-ua-mobile": mobile,
+            "sec-ch-ua-platform": platform,
+        }
+
     def _build_page_headers(self) -> dict[str, str]:
         headers = {
             "User-Agent": self._get_request_header(
@@ -171,6 +198,9 @@ class SportsonlineExtractor(BaseExtractor):
             "Sec-Fetch-User": self._get_request_header("Sec-Fetch-User", "?1"),
             "Sec-Fetch-Dest": self._get_request_header("Sec-Fetch-Dest", "document"),
         }
+        # fix 15/12: default client hints for callers that send none (ffmpeg,
+        # curl, the proxy itself); forwarded values still win below.
+        headers.update(self._default_client_hints(headers["User-Agent"]))
         headers.update(
             self._copy_request_headers(
                 {
@@ -197,10 +227,31 @@ class SportsonlineExtractor(BaseExtractor):
         page_headers.pop("Sec-Fetch-User", None)
         return page_headers
 
+    @classmethod
+    def _warp_excluded_direct_ok(cls, url: str) -> bool:
+        """A host declared in warp_exclude_domains defines split routing
+        (scraping via WARP, media direct). Mirror proxy_core's direct_ok
+        rule: an excluded host with no proxy left has only one route,
+        direct — do not turn that declared routing into a dead end.
+        Sportsonline case (15/12/2026): the xstream player on dynprayer.net
+        and its HLS CDN on 7odxv0l067ka.net ban WARP egress IPs with 403.
+        """
+        try:
+            return bool(_cfg._is_warp_excluded(url or ""))
+        except Exception:
+            return False
+
     async def _get_session(self, url: str = None, force_direct: bool = False):
         force_direct = force_direct or self._force_direct
+        # fix 15/12: allow direct for hosts that warp_exclude_domains declares
+        # as split-routed (same rule the media services already apply).
+        direct_allowed = (
+            self._force_direct
+            or _cfg.is_direct_connection_allowed(self.bypass_warp_active)
+            or self._warp_excluded_direct_ok(url)
+        )
         if force_direct:
-            if not self._force_direct and not _cfg.is_direct_connection_allowed(self.bypass_warp_active):
+            if not direct_allowed:
                 raise aiohttp.ClientConnectionError(
                     "Sportsonline: implicit direct fallback disabled"
                 )
@@ -215,7 +266,7 @@ class SportsonlineExtractor(BaseExtractor):
                 proxy = await get_preferred_proxy_for_url(url, "sportsonline", self.proxies, self.bypass_warp_active)
                 self.last_used_proxy = proxy
 
-        if proxy is None and not self._force_direct and not _cfg.is_direct_connection_allowed(self.bypass_warp_active):
+        if proxy is None and not direct_allowed:
             raise aiohttp.ClientConnectionError(
                 "Sportsonline: direct fallback disabled; no proxy route available"
             )
