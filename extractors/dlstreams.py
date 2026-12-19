@@ -1131,6 +1131,11 @@ class DLStreamsExtractor(BaseExtractor):
         player_urls = self._prioritize_player_urls(channel_id, requested_url=url)
         # Alive but delayed or stuttering players: kept to fall back on the best.
         fallback = None
+        # One short reason per failed player, surfaced in a single warning
+        # if every player fails: without DEBUG the caller otherwise only
+        # sees a generic 503 and cannot tell upstream refusal (403/404),
+        # a dead stream and a solver problem apart.
+        failures: list[str] = []
         slow_players = 0
         pin_attempts = 0
         pin_tries = 1
@@ -1185,6 +1190,7 @@ class DLStreamsExtractor(BaseExtractor):
                     )
                 if status != 200:
                     logger.debug("DLStreams: candidate %s returned status %s", candidate, status)
+                    failures.append(f"{candidate}: HTTP {status}")
                     continue
                 
                 # Extract player iframe src (support absolute, protocol-relative and relative URLs)
@@ -1205,6 +1211,7 @@ class DLStreamsExtractor(BaseExtractor):
                 
                 if not iframe_src:
                     logger.debug("DLStreams: player iframe not found in HTML of %s", candidate)
+                    failures.append(f"{candidate}: no player iframe in page")
                     continue
 
                 # Resolve relative / protocol-relative iframe URLs against the candidate page
@@ -1229,6 +1236,7 @@ class DLStreamsExtractor(BaseExtractor):
                 async with session.get(iframe_src, headers=iframe_headers, timeout=_timeout(self.CANDIDATE_TIMEOUT_SECONDS)) as resp:
                     if resp.status != 200:
                         logger.debug("DLStreams: iframe %s returned status %s", iframe_src, resp.status)
+                        failures.append(f"{candidate}: player iframe HTTP {resp.status}")
                         continue
                     iframe_html = await resp.text()
 
@@ -1325,10 +1333,12 @@ class DLStreamsExtractor(BaseExtractor):
 
                 if not stream_url:
                     logger.debug("DLStreams: no stream URL found. Iframe HTML start: %s", iframe_html[:200])
+                    failures.append(f"{candidate}: no stream URL in player page")
                     continue
 
                 if not stream_url.startswith("http"):
                     logger.debug("DLStreams: invalid stream URL: %s", stream_url[:120])
+                    failures.append(f"{candidate}: invalid stream URL")
                     continue
                 
                 # Format response payload
@@ -1383,6 +1393,7 @@ class DLStreamsExtractor(BaseExtractor):
                     session, stream_url, playback_headers, budget=budget, is_requested=is_requested
                 ):
                     logger.info("DLStreams: stream from %s is dead, trying next player", candidate)
+                    failures.append(f"{candidate}: stream dead/unplayable")
                     pin_broken = is_pin and getattr(self, "_content_broken", False)
                     continue
                 lag, load_ratio = self._last_health
@@ -1420,6 +1431,7 @@ class DLStreamsExtractor(BaseExtractor):
                 
             except Exception as e:
                 logger.debug("DLStreams: direct extraction candidate %s failed: %s", candidate, e)
+                failures.append(f"{candidate}: {type(e).__name__}: {str(e)[:160]}")
                 if isinstance(e, asyncio.TimeoutError):
                     logger.warning("DLStreams: candidate %s timed out, trying next candidate", candidate)
                 continue
@@ -1430,6 +1442,15 @@ class DLStreamsExtractor(BaseExtractor):
             self._pin_player(channel_id, candidate, requested_player=requested_player)
             self._last_validated_manifest = manifest
             return self._build_result(stream_url, playback_headers)
+        # Dedupe (pinned-player retries repeat the same reason) and cap,
+        # so the summary stays one readable line in a normal log.
+        reasons = list(dict.fromkeys(failures))[:6]
+        logger.warning(
+            "DLStreams: all players failed for premium%s (%d tried): %s",
+            channel_id,
+            len(player_urls),
+            "; ".join(reasons) if reasons else "no candidate produced a stream",
+        )
         return None
 
 
