@@ -83,6 +83,10 @@ _DEAD_IMAGE_STATUSES = frozenset({403, 404, 410})
 # this close, with a cooldown so one refresh covers a whole token generation.
 _TOKEN_REFRESH_MARGIN_SECONDS = 15.0
 _TOKEN_REFRESH_COOLDOWN_SECONDS = 60.0
+_HLS_PATH_TOKEN_RE = re.compile(
+    r"^(https?://[^/]+/hls/p/(\d{10,13})/[^/]+/)(.*)$",
+    re.IGNORECASE,
+)
 
 
 class HLSProxyStreamingMixin:
@@ -634,16 +638,29 @@ class HLSProxyStreamingMixin:
 
     @staticmethod
     def _segment_token_expiry(stream_url: str) -> float | None:
-        """Epoch seconds from a signed URL's e= parameter, if any."""
+        """Epoch seconds from a signed URL's e= param or /hls/p/<epoch>/ path."""
         try:
             query = urllib.parse.urlsplit(stream_url).query
         except (TypeError, ValueError):
             return None
         values = urllib.parse.parse_qs(query).get("e")
-        if not values or not values[0].isdigit():
-            return None
-        value = int(values[0])
-        return value / 1000.0 if value > 10_000_000_000 else float(value)
+        if values and values[0].isdigit():
+            value = int(values[0])
+            return value / 1000.0 if value > 10_000_000_000 else float(value)
+        m = _HLS_PATH_TOKEN_RE.match(stream_url or "")
+        if m:
+            value = int(m.group(2))
+            return value / 1000.0 if value > 10_000_000_000 else float(value)
+        return None
+
+    @staticmethod
+    def _swap_hls_path_token(target_url: str, fresh_master_url: str) -> str | None:
+        """Swap /hls/p/<exp>/<sig>/ prefix from a fresh master onto a segment/sub-playlist."""
+        m_old = _HLS_PATH_TOKEN_RE.match(target_url or "")
+        m_new = _HLS_PATH_TOKEN_RE.match(fresh_master_url or "")
+        if m_old and m_new:
+            return m_new.group(1) + m_old.group(3)
+        return None
 
     @staticmethod
     def _fresh_segment_url(refreshed: dict, seg_filename: str, stream_url: str) -> str | None:
@@ -661,6 +678,9 @@ class HLSProxyStreamingMixin:
                 abs_url = urllib.parse.urljoin(m_url, line)
                 if abs_url.rsplit("/", 1)[-1].split("?")[0] == seg_filename:
                     return abs_url
+        swapped = HLSProxyStreamingMixin._swap_hls_path_token(stream_url, master_url)
+        if swapped:
+            return swapped
         # Tokenized HLS where only the playlist query changed.
         if master_url and "?" in master_url:
             return stream_url.split("?", 1)[0] + "?" + master_url.split("?", 1)[1]
@@ -676,7 +696,8 @@ class HLSProxyStreamingMixin:
         now = time.time()
         if expiry is None or expiry <= now or expiry - now > _TOKEN_REFRESH_MARGIN_SECONDS:
             return
-        if now - getattr(self, "_renewed_cdn_token_atimes", {}).get(stream_key, 0.0) < _TOKEN_REFRESH_COOLDOWN_SECONDS:
+        cooldown = 30.0 if _HLS_PATH_TOKEN_RE.match(stream_url or "") else _TOKEN_REFRESH_COOLDOWN_SECONDS
+        if now - getattr(self, "_renewed_cdn_token_atimes", {}).get(stream_key, 0.0) < cooldown:
             return
         tasks = getattr(self, "_cdn_refresh_tasks", None)
         if tasks is None:
@@ -698,8 +719,16 @@ class HLSProxyStreamingMixin:
         task.add_done_callback(_drop)
 
     def _store_cdn_token(self, stream_key, old_url, new_url, label) -> None:
-        old_base_dir = old_url.rsplit("/", 1)[0] + "/"
-        new_base_dir = new_url.rsplit("/", 1)[0] + "/"
+        m_old = _HLS_PATH_TOKEN_RE.match(old_url or "")
+        m_new = _HLS_PATH_TOKEN_RE.match(new_url or "")
+        if m_old and m_new:
+            old_base_dir, new_base_dir = m_old.group(1), m_new.group(1)
+        else:
+            old_base_dir = old_url.rsplit("/", 1)[0] + "/"
+            new_base_dir = new_url.rsplit("/", 1)[0] + "/"
+        prev = getattr(self, "_renewed_cdn_tokens", {}).get(stream_key)
+        if prev and old_base_dir == prev[1]:
+            old_base_dir = prev[0]
         new_qs = "?" + new_url.split("?", 1)[1] if "?" in new_url else ""
         self._renewed_cdn_tokens[stream_key] = (old_base_dir, new_base_dir, new_qs)
         self._renewed_cdn_token_atimes[stream_key] = time.time()
@@ -1882,6 +1911,12 @@ class HLSProxyStreamingMixin:
                         )
                         if re_response:
                             return re_response
+                    if resp.status == 410 and is_hls_segment_request:
+                        re_response = await self._reextract_and_retry_segment(
+                            request, stream_url, headers, bypass_warp, forced_proxy, force_direct, disable_ssl
+                        )
+                        if re_response:
+                            return re_response
                     if is_special_cdn and resp.status == 403 and not goto_manifest_processing:
                         retry_result = await self._retry_special_cdn_request(
                             request_target,
@@ -1900,7 +1935,7 @@ class HLSProxyStreamingMixin:
                                 status=retry_result["status"],
                                 headers=retry_headers,
                             )
-                    if resp.status in (403, 404) and ("manifest.m3u8" in request.path or "playlist" in request.path):
+                    if resp.status in (403, 404, 410) and ("manifest.m3u8" in request.path or "playlist" in request.path):
                         # Expired signed manifest tokens (tim-streams, streamfree
                         # etc.) come back as 404 too, not only 403.
                         # Premium playlist tokens are short-lived and IP-bound:
@@ -2591,7 +2626,10 @@ class HLSProxyStreamingMixin:
             if not refreshed or not refreshed.get("destination_url"):
                 return None
 
-            new_stream_url = refreshed["destination_url"]
+            new_stream_url = (
+                self._swap_hls_path_token(stream_url, refreshed["destination_url"])
+                or refreshed["destination_url"]
+            )
             new_headers = refreshed.get("request_headers") or headers
             logger.info(
                 "✅ [Manifest Recovered] Re-extraction succeeded: %s -> %s",

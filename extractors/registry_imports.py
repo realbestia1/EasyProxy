@@ -65,6 +65,7 @@ _MODULES = (
     ("extractors.ntv", ("NTVExtractor",)),
     ("extractors.streamcorner", ("StreamcornerExtractor",)),
     ("extractors.abyss", ("AbyssExtractor",)),
+    ("extractors.partite", ("PartiteExtractor",)),
 )
 
 # Stand-ins used when extractors.ads is unavailable, so the ADS pattern users

@@ -343,6 +343,10 @@ _ENTRIES = (
            ),
            url_proxy="url", host_proxy="url", key_name="abyss",
            host_build_name="abyss", proxy_extractor_name="abyss"),
+    _Entry("partite", PartiteExtractor, hosts=("partite", "pcc", "partitecc"),
+           match=_host_endswith("partite.cc"),
+           url_proxy="url", host_proxy="url", key_name="partite",
+           proxy_extractor_name="partite"),
 )
 
 _BY_NAME = {entry.name: entry for entry in _ENTRIES}
@@ -389,6 +393,16 @@ async def resolve_extractor(self, url: str, request_headers: dict, host: str = N
         # altrimenti finirebbe nel generic con un token legato all'IP/scaduto.
         if _FCTV33_MARKER.search(url):
             return _instance(self, _BY_NAME["fctv33"], request_headers, bypass_warp, url=url)
+
+        # Unsigned Partite.cc /hls/s.../playlist.m3u8 URLs must resolve to
+        # PartiteExtractor before _MEDIA_EXTENSIONS, whereas already-signed
+        # /hls/p/<exp>/<sig>/... sub-playlists must go to GenericHLSExtractor.
+        if (
+            (parsed_url.hostname or "").lower().endswith("partite.cc")
+            and "/hls/" in (parsed_url.path or "").lower()
+            and "/hls/p/" not in (parsed_url.path or "").lower()
+        ):
+            return _instance(self, _BY_NAME["partite"], request_headers, bypass_warp, url=url)
 
         # ✅ NUOVO: Salta estrattori specifici se l'URL sembra già un link diretto a un media
         # (evita di provare a estrarre un .mp4 come se fosse una pagina HTML)

@@ -10,8 +10,13 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from .security import valid_public_url
-from .http_client import download_asset
+from .http_client import AssetFetchError, download_asset
 from .routing import RoutingOptions
+
+_HLS_PATH_TOKEN_RE = re.compile(
+    r"^(https?://[^/]+/hls/p/\d{10,13}/[^/]+/)(.*)$",
+    re.IGNORECASE,
+)
 
 
 class AudioStore:
@@ -43,6 +48,10 @@ class AudioStore:
         self._prefetch_tasks: set[asyncio.Task] = set()
         # Silent lead-in fragments keyed by (sample_rate, channels, duration_ms).
         self._gap_cache: dict[tuple[int, int, int], bytes] = {}
+        self._refresher = None
+
+    def set_refresher(self, callback) -> None:
+        self._refresher = callback
 
     def _lock(self, hid: str):
         return self._locks.setdefault(hid, asyncio.Lock())
@@ -114,7 +123,8 @@ class AudioStore:
 
     async def register(self, playlist: str, key_b64: str, media_key: str,
                        language: str, base_url: str = "", headers: dict | None = None,
-                       routing: RoutingOptions | None = None):
+                       routing: RoutingOptions | None = None,
+                       orig_url: str = "", extractor_name: str = ""):
         if len(playlist) > 2 * 1024 * 1024 or "#EXTINF" not in playlist:
             raise ValueError("invalid audio playlist")
         language = str(language or "").lower().strip()
@@ -173,6 +183,8 @@ class AudioStore:
                 "language": language,
                 "headers": safe_headers,
                 "routing": routing,
+                "orig_url": str(orig_url or ""),
+                "extractor_name": str(extractor_name or ""),
                 "source_fingerprint": self.source_fingerprint(segments),
                 "init": init,
             }
@@ -277,6 +289,63 @@ class AudioStore:
         )
 
     @staticmethod
+    def _rewrite_expired_url(url: str, fresh_master_url: str) -> str:
+        m_old = _HLS_PATH_TOKEN_RE.match(url or "")
+        m_new = _HLS_PATH_TOKEN_RE.match(fresh_master_url or "")
+        if m_old and m_new:
+            return m_new.group(1) + m_old.group(2)
+        if fresh_master_url and "?" in fresh_master_url:
+            return url.split("?", 1)[0] + "?" + fresh_master_url.split("?", 1)[1]
+        return url
+
+    async def _refresh_track_urls(self, hid: str, metadata: dict, failed_url: str, index: int | None) -> bool:
+        orig_url = metadata.get("orig_url")
+        if not orig_url or self._refresher is None:
+            return False
+        async with self._lock(f"refresh:{hid}"):
+            current_url = metadata["segs"][index] if index is not None else metadata.get("init", "")
+            if current_url and current_url != failed_url:
+                return True
+            refreshed = await self._refresher(
+                orig_url,
+                metadata.get("headers") or {},
+                metadata.get("extractor_name") or "",
+                metadata.get("routing"),
+            )
+            fresh_master = str((refreshed or {}).get("destination_url") or "").strip()
+            if not fresh_master:
+                return False
+            metadata["segs"] = [self._rewrite_expired_url(s, fresh_master) for s in metadata["segs"]]
+            if metadata.get("init"):
+                metadata["init"] = self._rewrite_expired_url(metadata["init"], fresh_master)
+            fresh_headers = (refreshed or {}).get("request_headers")
+            if isinstance(fresh_headers, dict) and fresh_headers:
+                metadata["headers"] = {**metadata.get("headers", {}), **fresh_headers}
+            return True
+
+    async def _download_with_refresh(self, hid: str, metadata: dict, destination: Path, index: int | None = None):
+        target_url = metadata["segs"][index] if index is not None else metadata["init"]
+        try:
+            return await self._download(
+                target_url,
+                metadata.get("headers") or {},
+                destination,
+                metadata.get("routing"),
+            )
+        except AssetFetchError as exc:
+            if exc.upstream_status not in {403, 410}:
+                raise
+            if not await self._refresh_track_urls(hid, metadata, target_url, index):
+                raise
+            retry_url = metadata["segs"][index] if index is not None else metadata["init"]
+            return await self._download(
+                retry_url,
+                metadata.get("headers") or {},
+                destination,
+                metadata.get("routing"),
+            )
+
+    @staticmethod
     def _boxes(data: bytes, start=0, end=None):
         end = len(data) if end is None else end
         result, position = [], start
@@ -377,12 +446,7 @@ class AudioStore:
             raise ValueError("audio segment outside timeline")
         with tempfile.TemporaryDirectory(prefix=f"dual-audio-{hid}-") as temp_dir:
             work = Path(temp_dir)
-            await self._download(
-                metadata["segs"][index],
-                metadata.get("headers") or {},
-                work / "src.ts",
-                metadata.get("routing"),
-            )
+            await self._download_with_refresh(hid, metadata, work / "src.ts", index=index)
             key_bytes = track["key"]
             key_line = ""
             if key_bytes:
@@ -392,12 +456,7 @@ class AudioStore:
             init_line = ""
             version = 3
             if metadata.get("init"):
-                await self._download(
-                    metadata["init"],
-                    metadata.get("headers") or {},
-                    work / "init.mp4",
-                    metadata.get("routing"),
-                )
+                await self._download_with_refresh(hid, metadata, work / "init.mp4", index=None)
                 init_line = '#EXT-X-MAP:URI="init.mp4"\n'
                 version = 7
             (work / "input.m3u8").write_text(

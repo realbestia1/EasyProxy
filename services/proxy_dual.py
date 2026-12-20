@@ -377,6 +377,7 @@ class HLSProxyDualMixin:
                 selected_proxy = None
             return {
                 "url": stream_url,
+                "orig_url": target_url,
                 "headers": _safe_headers(result.get("request_headers") or headers),
                 "extractor_name": base_name,
                 "warp_off": bool(result.get("bypass_warp", warp_off)),
@@ -716,6 +717,30 @@ class HLSProxyDualMixin:
             "exact": True,
         }
 
+    async def refresh_dual_audio_source(
+        self,
+        orig_url: str,
+        headers: dict,
+        extractor_name: str,
+        routing=None,
+    ) -> dict:
+        """Re-extract an expiring DUAL audio source when upstream segments return 403/410."""
+        warp_off = bool(getattr(routing, "warp_off", False))
+        forced_proxy = getattr(routing, "forced_proxy", None) or None
+        async with self.borrow_extractor(
+            orig_url,
+            headers,
+            host=extractor_name or None,
+            bypass_warp=warp_off,
+        ) as extractor:
+            return await extractor.extract(
+                orig_url,
+                force_refresh=True,
+                request_headers=headers,
+                bypass_warp=warp_off,
+                proxy=forced_proxy,
+            )
+
     async def _prepare_dual_audio(
         self,
         request,
@@ -751,6 +776,7 @@ class HLSProxyDualMixin:
                 "proxy_off": bool(source.get("proxy_off")),
                 "proxy_url": source.get("forced_proxy") or "",
                 "extractor_name": source.get("extractor_name") or "",
+                "origUrl": source.get("orig_url") or "",
             },
         )
         # cleanup_idle evicts tracks after TRACK_IDLE_SECONDS without segment
