@@ -1136,6 +1136,8 @@ class DLStreamsExtractor(BaseExtractor):
         # sees a generic 503 and cannot tell upstream refusal (403/404),
         # a dead stream and a solver problem apart.
         failures: list[str] = []
+        attempted: set[str] = set()
+        budget_exhausted = False
         slow_players = 0
         pin_attempts = 0
         pin_tries = 1
@@ -1158,13 +1160,15 @@ class DLStreamsExtractor(BaseExtractor):
                     await asyncio.sleep(self.PIN_RETRY_DELAY)
             last_pin_try = is_pin and pin_attempts >= pin_tries
             if _remaining() <= 2.0:
+                budget_exhausted = True
                 logger.warning(
                     "DLStreams: extraction budget of %.0fs exhausted after %d/%d players",
                     self.EXTRACT_BUDGET_SECONDS,
-                    candidate_index,
-                    len(player_urls),
+                    len(attempted),
+                    len(set(player_urls)),
                 )
                 break
+            attempted.add(candidate)
             try:
                 headers = {
                     "User-Agent": self.base_headers["User-Agent"],
@@ -1446,9 +1450,11 @@ class DLStreamsExtractor(BaseExtractor):
         # so the summary stays one readable line in a normal log.
         reasons = list(dict.fromkeys(failures))[:6]
         logger.warning(
-            "DLStreams: all players failed for premium%s (%d tried): %s",
+            "DLStreams: %s for premium%s (%d of %d players tried): %s",
+            "extraction budget exhausted" if budget_exhausted else "all players failed",
             channel_id,
-            len(player_urls),
+            len(attempted),
+            len(set(player_urls)),
             "; ".join(reasons) if reasons else "no candidate produced a stream",
         )
         return None
