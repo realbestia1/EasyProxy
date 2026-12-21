@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 # Player 2: green/black picture, working audio). Decode one frame with the
 # ffmpeg already present in the Docker image; container-only checks cannot
 # detect this, while a manual user would switch players.
-_VIDEO_PROBE_MIN_BYTES = 1024 * 1024
+_VIDEO_PROBE_MIN_BYTES = 2 * 1024 * 1024
 _VIDEO_PROBE_MAX_ERRORS = 3
 _VIDEO_PROBE_TIMEOUT = 6.0
 # Player health (see _player_rank). A live player that downloads its segment
@@ -46,10 +46,12 @@ _VIDEO_PROBE_MARKERS = (
     "error while decoding",
     "top block unavailable",
     "Reference ",
-    "decode_slice_header error",
     "Invalid data",
     "corrupt",
 )
+# Only count decode_slice_header error when ffmpeg could not decode any frame
+# at all; on open-GOP live TS segments, pre-IDR P/B frames emit it harmlessly.
+_VIDEO_PROBE_NOFRAME_MARKERS = _VIDEO_PROBE_MARKERS + ("decode_slice_header error",)
 
 # --- premium edge playlist tokens (dembed.st / strmd.st player) -------------
 # The premium edge only answers a playlist request that carries BOTH an allowed
@@ -652,6 +654,7 @@ class DLStreamsExtractor(BaseExtractor):
                 ffmpeg,
                 "-hide_banner",
                 "-v", "error",
+                "-stats",
                 "-f", "mpegts",
                 "-threads", "1",
                 "-i", "pipe:0",
@@ -674,10 +677,15 @@ class DLStreamsExtractor(BaseExtractor):
         except OSError as exc:
             logger.debug("DLStreams: video decode probe failed: %s", exc)
             return True
+        stderr_text = stderr.decode("utf-8", "replace")
+        decoded_frame = proc.returncode == 0 and bool(
+            re.search(r"\bframe=\s*[1-9]\d*", stderr_text)
+        )
+        markers = _VIDEO_PROBE_MARKERS if decoded_frame else _VIDEO_PROBE_NOFRAME_MARKERS
         errors = [
             line
-            for line in stderr.decode("utf-8", "replace").splitlines()
-            if any(marker in line for marker in _VIDEO_PROBE_MARKERS)
+            for line in stderr_text.splitlines()
+            if any(marker in line for marker in markers)
         ]
         if len(errors) >= _VIDEO_PROBE_MAX_ERRORS:
             logger.info(
@@ -1363,8 +1371,15 @@ class DLStreamsExtractor(BaseExtractor):
                     "Sec-Fetch-Site": "cross-site",
                 }
                 if detected:
-                    # Family transport hints (full embed URL as Referer).
-                    playback_headers.update(detected["headers"])
+                    # Keep the User-Agent used to fetch the embed page so
+                    # UA-bound CDN tokens (e.g. tiestep / 7odxv0l067ka) stay valid.
+                    playback_headers.update(
+                        {
+                            k: v
+                            for k, v in detected["headers"].items()
+                            if k.lower() != "user-agent"
+                        }
+                    )
                 
                 # Return the first stream that is actually playable from here.
                 # A dead Player 1 URL must not hide a working Player 2.
