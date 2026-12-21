@@ -50,10 +50,11 @@ DEFAULT_CONFIG = {
         "torbox.app", "*.torbox.app", "api.torbox.app",
         "offcloud.com", "*.offcloud.com", "api.offcloud.com",
         "put.io", "*.put.io", "api.put.io",
-        # Sportsonline (since 15/12/2026): the xstream player (dynprayer.net)
+        # Sportsonline: xstream player domains (dynprayer.net, dyntrail.net)
         # and its HLS CDN (7odxv0l067ka.net) ban WARP/Cloudflare egress IPs
         # with 403. Split routing: scraping keeps going via WARP, media direct.
         "dynprayer.net",
+        "dyntrail.net",
         "7odxv0l067ka.net",
     ],
     "warp_exclude_domains_custom": [],

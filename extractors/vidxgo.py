@@ -1,12 +1,14 @@
 """VidXgo extractor.
 
-The VidXgo page resolves to a signed HLS URL through its ``/t/<id>`` token
-endpoint. Both the token endpoint and the CDN playlist are fetched in-process
-with curl_cffi browser impersonation, sharing one session so the signed URL
-stays bound to the client that asked for it.
+The VidXgo embed page boots a page token (XOR-obfuscated PAGE_PS), exchanges
+it for a ticket via ``/bt/<id>``, then resolves a signed HLS URL through its
+``/t/<id>`` endpoint. Page, API calls and the CDN playlist are fetched
+in-process with curl_cffi browser impersonation, sharing one session so the
+signed URL stays bound to the client that asked for it.
 """
 
 import asyncio
+import base64
 import logging
 import re
 import time
@@ -25,29 +27,60 @@ def _curl_session_cls():
 
     return get_curl_async_session()
 
-UA = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
-TOKEN_HEADERS = {
+ORIGIN = "https://v.vidxgo.co"
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+BROWSER_HEADERS = {
     "User-Agent": UA,
-    "Accept": "application/json, text/plain, */*",
     "Accept-Language": "it-IT,it;q=0.9,en;q=0.8",
-    "Referer": "https://v.vidxgo.co/",
-    "Origin": "https://v.vidxgo.co",
+    "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+}
+PAGE_HEADERS = {
+    **BROWSER_HEADERS,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Referer": "https://guardaseriex.my/",
+    "Sec-Fetch-Dest": "iframe",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "cross-site",
+    "Sec-Fetch-User": "?1",
+    "Upgrade-Insecure-Requests": "1",
+}
+API_HEADERS = {
+    **BROWSER_HEADERS,
+    "Accept": "*/*",
+    "Origin": ORIGIN,
     "Sec-Fetch-Dest": "empty",
     "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Site": "same-origin",
 }
 PLAY_HEADERS = {
-    "User-Agent": UA,
+    **BROWSER_HEADERS,
     "Accept": "*/*",
-    "Accept-Language": "it-IT,it;q=0.9,en;q=0.8",
-    "Referer": "https://v.vidxgo.co/",
-    "Origin": "https://v.vidxgo.co",
+    "Origin": ORIGIN,
     "Sec-Fetch-Dest": "empty",
     "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Site": "cross-site",
 }
-ORIGIN = "https://v.vidxgo.co"
+_XOR_BLOCK_RE = re.compile(
+    r"var\s+k\s*=\s*['\"]([^'\"]+)['\"]\s*,\s*d\s*=\s*atob\(\s*['\"]([A-Za-z0-9+/=]+)['\"]\s*\)"
+)
+_PAGE_PS_RE = re.compile(r"PAGE_PS\s*=\s*['\"]([^'\"]+)['\"]")
 MAX_PLAYLISTS = 16
+
+
+def _api_headers(embed_url: str, page_ps: str, ticket: str = "") -> dict:
+    headers = {**API_HEADERS, "Referer": embed_url, "X-Pt": page_ps, "X-Cs": ""}
+    if ticket:
+        headers["X-Bt"] = ticket
+    return headers
+
+
+def _play_headers(embed_url: str) -> dict:
+    return {**PLAY_HEADERS, "Referer": embed_url or f"{ORIGIN}/"}
 
 # /t/<id> is rate limited per egress IP and the signed URL it returns expires
 # after ~3 minutes. Players reload the extractor URL every few seconds, so keep
@@ -117,7 +150,7 @@ class VidXgoExtractor(BaseExtractor):
         return proxy
 
     @staticmethod
-    def _token_endpoint(embed_url: str) -> str:
+    def _endpoint(embed_url: str, kind: str) -> str:
         parsed = urlparse(embed_url)
         parts = [part for part in parsed.path.split("/") if part]
         numeric_id = (parts[0] if parts else "").lower().removeprefix("tt")
@@ -126,9 +159,39 @@ class VidXgoExtractor(BaseExtractor):
         season = parts[1] if len(parts) > 1 and parts[1].isdigit() else None
         episode = parts[2] if len(parts) > 2 and parts[2].isdigit() else None
         suffix = f"/{season}/{episode}" if season and episode else ""
-        return f"{ORIGIN}/t/{numeric_id}{suffix}"
+        return f"{ORIGIN}/{kind}/{numeric_id}{suffix}"
 
-    async def _collect_variants(self, session, master_url, master_text, captured, proxies):
+    @staticmethod
+    def _token_endpoint(embed_url: str) -> str:
+        return VidXgoExtractor._endpoint(embed_url, "t")
+
+    @staticmethod
+    def _bt_endpoint(embed_url: str) -> str:
+        return VidXgoExtractor._endpoint(embed_url, "bt")
+
+    @staticmethod
+    def _extract_page_ps(html: str) -> str:
+        decoded = []
+        for key, payload in _XOR_BLOCK_RE.findall(html or ""):
+            try:
+                raw = base64.b64decode(payload)
+            except Exception:
+                continue
+            key_bytes = key.encode("utf-8")
+            if not key_bytes:
+                continue
+            decoded.append(
+                bytes(b ^ key_bytes[i % len(key_bytes)] for i, b in enumerate(raw))
+                .decode("utf-8", errors="ignore")
+            )
+        match = _PAGE_PS_RE.search("\n".join(decoded))
+        if not match:
+            raise ExtractorError("VidXgo: embed page did not contain PAGE_PS")
+        return match.group(1)
+
+    async def _collect_variants(
+        self, session, master_url, master_text, captured, proxies, headers
+    ):
         seen = {master_url}
         pending = [(master_url, master_text)]
         while pending and len(seen) < MAX_PLAYLISTS:
@@ -156,7 +219,7 @@ class VidXgoExtractor(BaseExtractor):
                 try:
                     res = await session.get(
                         child_url,
-                        headers=PLAY_HEADERS,
+                        headers=headers,
                         proxies=proxies,
                         verify=False,
                         timeout=20,
@@ -177,32 +240,74 @@ class VidXgoExtractor(BaseExtractor):
             return default
         return min(max(seconds, 1.0), MAX_RATE_LIMIT_COOLDOWN)
 
-    async def _fetch_result(self, token_url: str, proxies, cooldown_key: tuple, deep: bool):
-        """Ask /t/<id> for a signed URL and read the master playlist."""
+    def _raise_if_rate_limited(self, response, cooldown_key: tuple) -> None:
+        if response.status_code != 429:
+            return
+        cooldown = self._retry_after(response)
+        _cooldowns[cooldown_key] = time.monotonic() + cooldown
+        logger.warning("VidXgo: endpoint rate limited, backing off %.0fs", cooldown)
+        raise RateLimitError(
+            f"VidXgo: rate limited (HTTP 429), retry in {int(cooldown)}s",
+            retry_after=cooldown,
+        )
+
+    async def _fetch_result(
+        self, embed_url: str, token_url: str, proxies, cooldown_key: tuple, deep: bool
+    ):
+        """Read the embed page, swap PAGE_PS for a ticket, fetch the signed URL."""
         session_cls = _curl_session_cls()
         if session_cls is None:
             raise ExtractorError("VidXgo: curl_cffi is required")
-        session = session_cls(impersonate="firefox133", **(_cfg.get_curl_ipv4_options(None) or {}))
+        session = session_cls(impersonate="chrome131", **(_cfg.get_curl_ipv4_options(None) or {}))
         expires_at = time.monotonic() + RESULT_TTL
         try:
-            token_response = await session.get(
-                token_url,
-                headers=TOKEN_HEADERS,
+            page = await session.get(
+                embed_url,
+                headers=PAGE_HEADERS,
                 proxies=proxies,
                 verify=False,
                 timeout=25,
                 allow_redirects=True,
             )
-            if token_response.status_code == 429:
-                cooldown = self._retry_after(token_response)
-                _cooldowns[cooldown_key] = time.monotonic() + cooldown
-                logger.warning(
-                    "VidXgo: token endpoint rate limited, backing off %.0fs", cooldown
+            self._raise_if_rate_limited(page, cooldown_key)
+            if page.status_code != 200:
+                raise ExtractorError(
+                    f"VidXgo: embed page returned HTTP {page.status_code}"
                 )
-                raise RateLimitError(
-                    f"VidXgo: rate limited (HTTP 429), retry in {int(cooldown)}s",
-                    retry_after=cooldown,
+            if re.search(r"player-container.{0,300}?corrupt", page.text or "", re.S | re.I):
+                raise ExtractorError("VidXgo: embed page reports a corrupt player")
+            page_ps = self._extract_page_ps(page.text)
+
+            bt_response = await session.post(
+                self._bt_endpoint(embed_url),
+                headers=_api_headers(embed_url, page_ps),
+                proxies=proxies,
+                verify=False,
+                timeout=25,
+                allow_redirects=True,
+            )
+            self._raise_if_rate_limited(bt_response, cooldown_key)
+            if bt_response.status_code != 200:
+                raise ExtractorError(
+                    f"VidXgo: /bt endpoint returned HTTP {bt_response.status_code}"
                 )
+            try:
+                ticket_payload = bt_response.json()
+            except Exception as exc:
+                raise ExtractorError("VidXgo: /bt endpoint did not return JSON") from exc
+            ticket = str((ticket_payload or {}).get("b") or "").strip()
+            if not ticket:
+                raise ExtractorError("VidXgo: /bt endpoint returned no ticket")
+
+            token_response = await session.get(
+                token_url,
+                headers=_api_headers(embed_url, page_ps, ticket),
+                proxies=proxies,
+                verify=False,
+                timeout=25,
+                allow_redirects=True,
+            )
+            self._raise_if_rate_limited(token_response, cooldown_key)
             if token_response.status_code != 200:
                 raise ExtractorError(
                     f"VidXgo: token endpoint returned HTTP {token_response.status_code}"
@@ -223,9 +328,10 @@ class VidXgoExtractor(BaseExtractor):
                 expires_in = RESULT_TTL
             expires_at = time.monotonic() + min(RESULT_TTL, max(5.0, expires_in))
 
+            play_headers = _play_headers(embed_url)
             master = await session.get(
                 stream_url,
-                headers=PLAY_HEADERS,
+                headers=play_headers,
                 proxies=proxies,
                 verify=False,
                 timeout=25,
@@ -239,7 +345,12 @@ class VidXgoExtractor(BaseExtractor):
             captured_manifests = {stream_url: master.text}
             if deep:
                 await self._collect_variants(
-                    session, stream_url, master.text, captured_manifests, proxies
+                    session,
+                    stream_url,
+                    master.text,
+                    captured_manifests,
+                    proxies,
+                    play_headers,
                 )
         finally:
             await session.close()
@@ -248,13 +359,14 @@ class VidXgoExtractor(BaseExtractor):
             "destination_url": stream_url,
             "captured_manifest": master.text,
             "captured_manifests": captured_manifests,
+            "request_headers": play_headers,
         }, expires_at
 
-    def _with_routing(self, data: dict) -> dict[str, Any]:
+    def _with_routing(self, data: dict, embed_url: str = "") -> dict[str, Any]:
         """Attach per-request routing state; it must never come from the cache."""
         return {
             "destination_url": data["destination_url"],
-            "request_headers": dict(PLAY_HEADERS),
+            "request_headers": dict(data.get("request_headers") or _play_headers(embed_url)),
             "captured_manifest": data["captured_manifest"],
             "captured_manifests": data["captured_manifests"],
             "mediaflow_endpoint": self.mediaflow_endpoint,
@@ -278,7 +390,7 @@ class VidXgoExtractor(BaseExtractor):
 
         token_url = self._token_endpoint(url)
         cooldown_key = (token_url, runner_proxy)
-        cache_key = (token_url, runner_proxy, deep)
+        cache_key = (url, runner_proxy, deep)
         started = time.monotonic()
 
         def cached_result():
@@ -290,7 +402,7 @@ class VidXgoExtractor(BaseExtractor):
             # began, i.e. the result of a concurrent identical refresh.
             if force_refresh and entry[1] < started:
                 return None
-            return self._with_routing(entry[2])
+            return self._with_routing(entry[2], url)
 
         result = cached_result()
         if result is not None:
@@ -307,9 +419,9 @@ class VidXgoExtractor(BaseExtractor):
                     retry_after=cooldown_left,
                 )
             data, expires_at = await self._fetch_result(
-                token_url, proxies, cooldown_key, deep
+                url, token_url, proxies, cooldown_key, deep
             )
             _result_cache[cache_key] = (expires_at, time.monotonic(), data)
             _cooldowns.pop(cooldown_key, None)
             _prune(time.monotonic())
-            return self._with_routing(data)
+            return self._with_routing(data, url)

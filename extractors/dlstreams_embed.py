@@ -282,6 +282,29 @@ def extract_ignite_m3u8(html: str) -> str | None:
     return url if url.startswith("http") and ".m3u8" in url else None
 
 
+_PP_CLAPPR_RE = re.compile(r"PP_CLAPPR_CONFIG\s*=\s*")
+_VERTEX_LOAD_RE = re.compile(r"window\.loadPlayerChannel\(\s*(\d+)\s*\)")
+
+
+def extract_pp_clappr_m3u8(html: str) -> str | None:
+    """Clappr inline config (matchli.st): window.PP_CLAPPR_CONFIG={...}."""
+    match = _PP_CLAPPR_RE.search(html)
+    if not match:
+        return None
+    try:
+        cfg, _ = json.JSONDecoder().raw_decode(html[match.end():].lstrip())
+    except Exception:
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    url = str(cfg.get("srcBase") or cfg.get("src") or "").strip()
+    return url if url.startswith("http") and ".m3u8" in url else None
+
+
+def is_vertex_page(url: str, html: str = "") -> bool:
+    return "vertex.st" in url or "loadPlayerChannel(" in html
+
+
 # --- blogger-player / wikisport hop pages ---------------------------------
 
 _BLOGGER_ZDEC_RE = re.compile(r'zdec\s*=\s*"([^"]+)"')
@@ -343,13 +366,22 @@ def inner_frame_url(html: str, page_url: str) -> str | None:
 
 
 def next_scripted_url(html: str, page_url: str) -> str | None:
-    """Port of nextScriptedUrl: the hop a blogger/wiki page builds in its script."""
+    """Port of nextScriptedUrl: the hop a blogger/wiki/vertex page builds in its script."""
     if is_wikisport_page(page_url):
         live_id = extract_wikisport_live_id(html)
         if live_id:
             return build_wiki_php_url(live_id)
     if is_blogger_player_page(page_url):
         return extract_blogger_zdec_url(html)
+    if "api/player.php" in page_url and html.lstrip().startswith("{"):
+        try:
+            target = json.loads(html).get("url")
+            return str(target) if isinstance(target, str) and target.startswith("http") else None
+        except Exception:
+            return None
+    m_vertex = _VERTEX_LOAD_RE.search(html)
+    if m_vertex:
+        return urljoin(page_url, f"api/player.php?id={m_vertex.group(1)}")
     return None
 
 
@@ -384,6 +416,7 @@ async def resolve_chain(
 _FAMILIES = (
     ("dembed", extract_dembed_url),
     ("tiestep", extract_tiestep_m3u8),
+    ("pp_clappr", extract_pp_clappr_m3u8),
     ("epiembeds", extract_epiembeds_m3u8),
     ("hub", extract_hub_webm),
     ("livelive24", extract_livelive24_webm),

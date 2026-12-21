@@ -1262,6 +1262,7 @@ class DLStreamsExtractor(BaseExtractor):
                 if not detected and (
                     dlstreams_embed.is_blogger_player_page(iframe_src)
                     or dlstreams_embed.is_wikisport_page(iframe_src)
+                    or dlstreams_embed.is_vertex_page(iframe_src, iframe_html)
                 ):
                     # Hop pages (blogspot player / wikisport) build the next
                     # document in their script instead of an iframe.

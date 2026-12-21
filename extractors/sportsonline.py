@@ -296,23 +296,25 @@ class SportsonlineExtractor(BaseExtractor):
             self._route_sessions[proxy] = self.session
         return self.session
 
-    async def _curl_cffi_direct_get(self, url: str, headers: dict, timeout: float) -> tuple[str, str]:
-        """Fetch with a real Chrome TLS fingerprint via curl_cffi, direct.
+    async def _curl_cffi_get(
+        self, url: str, headers: dict, timeout: float, proxy: str | None = None
+    ) -> tuple[str, str]:
+        """Fetch with a Chrome TLS fingerprint via curl_cffi on the selected route."""
+        from services.proxy_shared import get_curl_async_session
 
-        Since 20/12/2026 the xstream/dyntrail player rejects aiohttp (and any
-        WARP egress IP) with nginx 403 even with correct client hints: nginx
-        fingerprints the TLS handshake. curl_cffi with impersonate "chrome124"
-        over the direct connection is answered 200 with the real player page.
-        """
-        try:
-            from curl_cffi.requests import AsyncSession
-        except Exception as e:
-            raise ExtractorError(f"curl_cffi unavailable for {url}: {e}")
+        async_session_cls = get_curl_async_session()
+        if async_session_cls is None:
+            raise ExtractorError(f"curl_cffi unavailable for {url}")
         req_headers = dict(headers or self.base_headers)
+        curl_proxies = _cfg.get_curl_proxy_map(proxy) if proxy else None
         try:
-            async with AsyncSession(impersonate="chrome124") as curl_session:
+            async with async_session_cls(impersonate="chrome124") as curl_session:
                 resp = await curl_session.get(
-                    url, headers=req_headers, timeout=float(timeout), allow_redirects=True
+                    url,
+                    headers=req_headers,
+                    proxies=curl_proxies,
+                    timeout=float(timeout),
+                    allow_redirects=True,
                 )
                 status = int(getattr(resp, "status_code", 0) or 0)
                 if status == 429:
@@ -348,9 +350,12 @@ class SportsonlineExtractor(BaseExtractor):
         final_headers = headers or self.base_headers
 
         for attempt in range(retries):
+            session = None
+            route_proxy = None
             try:
                 logger.debug(f"Attempt {attempt + 1}/{retries} for URL: {url}")
                 session = await self._get_session(url)
+                route_proxy = self._session_proxy
                 request_timeout = float(timeout)
                 if deadline is not None:
                     remaining = deadline - time.monotonic()
@@ -406,31 +411,27 @@ class SportsonlineExtractor(BaseExtractor):
                     type(e).__name__,
                     e,
                 )
-                # 20/12/2026: browser-TLS fallback. The xstream/dyntrail player
-                # answers nginx 403 to aiohttp (and WARP egress) even with the
-                # right headers; curl_cffi Chrome124 direct gets 200.
-                if deadline is None or deadline > time.monotonic():
+                if session is not None and (deadline is None or deadline > time.monotonic()):
+                    curl_timeout = float(timeout)
+                    if deadline is not None:
+                        curl_timeout = min(curl_timeout, max(1.0, deadline - time.monotonic()))
                     try:
-                        cf_html, cf_url = await self._curl_cffi_direct_get(
-                            url, final_headers, timeout
+                        cf_html, cf_url = await self._curl_cffi_get(
+                            url, final_headers, curl_timeout, proxy=route_proxy
                         )
                         logger.info(
-                            "Sportsonline: curl_cffi direct fallback OK for %s",
+                            "Sportsonline: curl_cffi fallback OK for %s via %s",
                             self._host_of(url),
+                            route_proxy or "direct",
                         )
-                        # The fallback used the direct connection: clear any
-                        # proxy selected for the failed aiohttp attempt, or
-                        # proxy_manifest will keep routing the media via WARP
-                        # (the CDN bans WARP egress with 403).
-                        self.last_used_proxy = None
-                        self._session_proxy = None
                         return cf_html, cf_url
                     except RateLimitError:
                         raise
                     except Exception as ce:
                         logger.warning(
-                            "Sportsonline: curl_cffi direct fallback failed for %s: %s",
+                            "Sportsonline: curl_cffi fallback failed for %s via %s: %s",
                             url,
+                            route_proxy or "direct",
                             ce,
                         )
                 if attempt < retries - 1:
