@@ -396,6 +396,11 @@ class DLStreamsExtractor(BaseExtractor):
     PIN_RETRIES = 2
     PIN_RETRY_DELAY = 2.0
     PIN_ATTEMPT_BUDGET = 15.0
+    # The Cloudflare Turnstile gate on the premium player (dembed.st) can fail
+    # in the automated browser ("Verification failed. Reload the page."). One
+    # bounded attempt keeps a broken gate from burning the whole extraction
+    # budget and minutes of zapping before falling back to a working player.
+    PREMIUM_SOLVE_TIMEOUT_SECONDS = 30.0
 
     def __init__(self, request_headers: dict = None, proxies: list = None, bypass_warp: bool = False):
         super().__init__(request_headers or {}, proxies, extractor_name="dlstreams", bypass_warp=bypass_warp)
@@ -436,11 +441,14 @@ class DLStreamsExtractor(BaseExtractor):
         pinned = (self._player_preference.get((channel_id, requested_player, self._route_key())) or (None,))[0]
         if not pinned and not requested_player:
             pinned = (self._player_preference.get((channel_id, "", self._route_key())) or (None,))[0]
-        if (
-            pinned in players
-            and players[0] != pinned
-            and requested_player not in players
-        ):
+        if pinned in players and players[0] != pinned:
+            # The pin is keyed by the requested player too: when it differs
+            # from the explicit request, a previous extraction already found
+            # that the requested player does not work and validated a fallback
+            # (e.g. a Turnstile-gated premium Player 1 the solver cannot pass).
+            # Start from the validated player so the next request does not pay
+            # the gate again; if the requested player was the winner, the pin
+            # equals players[0] and nothing changes.
             players.remove(pinned)
             players.insert(0, pinned)
         return players
@@ -815,7 +823,9 @@ class DLStreamsExtractor(BaseExtractor):
             solution = await solve_premium_ticket(
                 page_url,
                 proxy=proxy,
+                timeout=self.PREMIUM_SOLVE_TIMEOUT_SECONDS,
                 parent_url=parent_url,
+                attempts=1,
             )
         except Exception as e:
             logger.warning("DLStreams: premium solver failed: %s", e)

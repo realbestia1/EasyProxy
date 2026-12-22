@@ -541,6 +541,7 @@ async def solve_premium_ticket(
     proxy: str | None = None,
     timeout: float = 45.0,
     parent_url: str | None = None,
+    attempts: int = 2,
 ) -> dict | None:
     """Solve the premium player Turnstile and return its playlist ticket.
 
@@ -550,7 +551,12 @@ async def solve_premium_ticket(
     """
     try:
         return await _solve(
-            page_url, proxy, timeout, mode="premium", parent_url=parent_url
+            page_url,
+            proxy,
+            timeout,
+            mode="premium",
+            parent_url=parent_url,
+            attempts=attempts,
         )
     except Exception as e:
         logger.warning("Turnstile solver: premium failed for %s: %r", page_url, e)
@@ -563,17 +569,20 @@ async def _solve(
     timeout: float,
     mode: str = "stream",
     parent_url: str | None = None,
+    attempts: int = 2,
 ) -> dict | None:
     async with _SOLVE_LOCK:
-        for attempt in (1, 2):
+        attempts = max(1, int(attempts))
+        for attempt in range(1, attempts + 1):
             solution = await _solve_once(
                 page_url, proxy, min(timeout, 45.0), mode, parent_url
             )
             if solution:
                 return solution
             logger.info(
-                "Turnstile solver: attempt %d/2 did not capture %s",
+                "Turnstile solver: attempt %d/%d did not capture %s",
                 attempt,
+                attempts,
                 "the premium ticket" if mode == "premium" else "the stream URL",
             )
         return None
