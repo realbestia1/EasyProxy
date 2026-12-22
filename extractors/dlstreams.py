@@ -401,11 +401,11 @@ class DLStreamsExtractor(BaseExtractor):
     # bounded attempt keeps a broken gate from burning the whole extraction
     # budget and minutes of zapping before falling back to a working player.
     PREMIUM_SOLVE_TIMEOUT_SECONDS = 30.0
-    # Once the gate fails, retry the browser solve only after this backoff:
-    # while it is in force the premium candidates are not tried first and the
-    # solve is skipped, so every channel does not pay the 30s attempt again.
-    PREMIUM_GATE_BACKOFF_SECONDS = 1800.0
-    _premium_gate_down_until: float = 0.0
+    # Once the gate fails on a route, retry the browser solve only after this
+    # backoff: while it is in force the premium candidates are not tried first
+    # and the solve is skipped on that route so fast players run immediately.
+    PREMIUM_GATE_BACKOFF_SECONDS = 300.0
+    _premium_gate_down_until: dict[str, float] = {}
 
     def __init__(self, request_headers: dict = None, proxies: list = None, bypass_warp: bool = False):
         super().__init__(request_headers or {}, proxies, extractor_name="dlstreams", bypass_warp=bypass_warp)
@@ -437,6 +437,14 @@ class DLStreamsExtractor(BaseExtractor):
             f"{origin}/watch/stream-{channel_id}.php",
         }
 
+    def _gate_backoff_key(self) -> str:
+        return str(_cfg.get_solver_proxy_url(getattr(self, "_session_proxy", None)) or "direct")
+
+    def _is_gate_down(self) -> bool:
+        return time.monotonic() < type(self)._premium_gate_down_until.get(
+            self._gate_backoff_key(), 0.0
+        )
+
     def _prioritize_player_urls(
         self, channel_id: str, requested_url: str = ""
     ) -> list[str]:
@@ -446,7 +454,7 @@ class DLStreamsExtractor(BaseExtractor):
         # non-gated players come first and the requested one stays in its
         # default (last) position instead of stalling every request.
         requested_player = urlparse(requested_url)._replace(query="", fragment="").geturl()
-        gate_down = time.monotonic() < type(self)._premium_gate_down_until
+        gate_down = self._is_gate_down()
         requested_is_gated = requested_player in self._turnstile_player_urls(channel_id)
         if requested_player in players and not (gate_down and requested_is_gated):
             players.remove(requested_player)
@@ -826,9 +834,11 @@ class DLStreamsExtractor(BaseExtractor):
         """Solve Turnstile on the premium player and return the full solution dict."""
         if str(os.getenv("DLSTREAMS_TURNSTILE_SOLVER", "1")).strip().lower() in {"0", "off", "false", "no"}:
             return None
-        if time.monotonic() < type(self)._premium_gate_down_until:
+        gate_key = self._gate_backoff_key()
+        if self._is_gate_down():
             logger.debug(
-                "DLStreams: premium Turnstile gate in failure backoff, skipping solve"
+                "DLStreams: premium Turnstile gate in failure backoff (%s), skipping solve",
+                gate_key,
             )
             return None
         try:
@@ -854,15 +864,16 @@ class DLStreamsExtractor(BaseExtractor):
             logger.warning("DLStreams: premium solver failed: %s", e)
             solution = None
         if not solution or not solution.get("success") or not solution.get("ticket"):
-            type(self)._premium_gate_down_until = (
+            type(self)._premium_gate_down_until[gate_key] = (
                 time.monotonic() + self.PREMIUM_GATE_BACKOFF_SECONDS
             )
             logger.info(
-                "DLStreams: premium Turnstile gate failed, backing off %.0fs",
+                "DLStreams: premium Turnstile gate failed (%s), backing off %.0fs",
+                gate_key,
                 self.PREMIUM_GATE_BACKOFF_SECONDS,
             )
             return None
-        type(self)._premium_gate_down_until = 0.0
+        type(self)._premium_gate_down_until.pop(gate_key, None)
         logger.info("DLStreams: premium ticket obtained for %s", page_url)
         return solution
 
@@ -1149,10 +1160,20 @@ class DLStreamsExtractor(BaseExtractor):
             "bypass_warp": self.bypass_warp_active,
         }
 
+    async def _session_for_url(self, target_url: str, default_session, default_proxy):
+        """Use split-routed session for WARP-excluded hosts, else restore default route."""
+        if _cfg._is_warp_excluded(target_url):
+            return await self._get_session(target_url)
+        self.session = default_session
+        self._session_proxy = default_proxy
+        self.last_used_proxy = default_proxy
+        return default_session
+
     async def _extract_directly(self, url: str, channel_id: str) -> Dict[str, Any] | None:
         """Fast path direct HTTP M3U8 extraction."""
         self._sync_entry_origin_from_url(url)
-        session = await self._get_session(url)
+        entry_session = await self._get_session(url)
+        entry_proxy = getattr(self, "_session_proxy", None)
         seen_iframes: set[str] = set()
         
         requested_player = urlparse(url)._replace(query="", fragment="").geturl()
@@ -1196,6 +1217,9 @@ class DLStreamsExtractor(BaseExtractor):
             pin_tries += self.PIN_RETRIES
 
         for candidate_index, candidate in enumerate(player_urls):
+            self.session = entry_session
+            self._session_proxy = entry_proxy
+            self.last_used_proxy = entry_proxy
             is_pin = candidate == sticky
             if is_pin and pin_broken:
                 continue
@@ -1228,7 +1252,7 @@ class DLStreamsExtractor(BaseExtractor):
                 logger.debug("DLStreams: GET stream page %s", candidate)
                 try:
                     status, html = await _fetch_stream_page(
-                        session, candidate, headers,
+                        entry_session, candidate, headers,
                         _timeout(self.CANDIDATE_TIMEOUT_SECONDS),
                     )
                 except asyncio.TimeoutError:
@@ -1238,7 +1262,7 @@ class DLStreamsExtractor(BaseExtractor):
                         raise
                     logger.info("DLStreams: %s timed out, retrying once", candidate)
                     status, html = await _fetch_stream_page(
-                        session, candidate, headers,
+                        entry_session, candidate, headers,
                         _timeout(self.CANDIDATE_TIMEOUT_SECONDS),
                     )
                 if status != 200:
@@ -1285,11 +1309,10 @@ class DLStreamsExtractor(BaseExtractor):
                 iframe_headers = headers.copy()
                 iframe_headers["Referer"] = candidate
                 iframe_headers["Origin"] = self.entry_origin
-                iframe_session = (
-                    await self._get_session(iframe_src)
-                    if _cfg._is_warp_excluded(iframe_src)
-                    else session
+                iframe_session = await self._session_for_url(
+                    iframe_src, entry_session, entry_proxy
                 )
+                iframe_proxy = getattr(self, "_session_proxy", None)
                 
                 async with iframe_session.get(iframe_src, headers=iframe_headers, timeout=_timeout(self.CANDIDATE_TIMEOUT_SECONDS)) as resp:
                     if resp.status != 200:
@@ -1304,7 +1327,10 @@ class DLStreamsExtractor(BaseExtractor):
                     if nested:
                         nested_src = urljoin(iframe_src, nested.group(1).strip())
                         iframe_headers["Referer"] = iframe_src
-                        async with session.get(nested_src, headers=iframe_headers, timeout=_timeout(self.CANDIDATE_TIMEOUT_SECONDS)) as resp:
+                        nested_session = await self._session_for_url(
+                            nested_src, iframe_session, iframe_proxy
+                        )
+                        async with nested_session.get(nested_src, headers=iframe_headers, timeout=_timeout(self.CANDIDATE_TIMEOUT_SECONDS)) as resp:
                             if resp.status == 200:
                                 logger.debug("DLStreams: following nested iframe %s", nested_src)
                                 iframe_src = nested_src
@@ -1322,7 +1348,10 @@ class DLStreamsExtractor(BaseExtractor):
                     # document in their script instead of an iframe.
                     async def _fetch_hop(hop_url: str, referer: str) -> str:
                         try:
-                            async with session.get(
+                            hop_session = await self._session_for_url(
+                                hop_url, iframe_session, iframe_proxy
+                            )
+                            async with hop_session.get(
                                 hop_url,
                                 headers={**headers, "Referer": referer},
                                 timeout=_timeout(self.CANDIDATE_TIMEOUT_SECONDS),
@@ -1440,7 +1469,7 @@ class DLStreamsExtractor(BaseExtractor):
                     # Token first: Chromium only starts when the edge asks for a
                     # ticket, so a valid session never pays the solver cost.
                     stream_url, deadline = await self._premium_token_or_solver(
-                        session,
+                        entry_session,
                         stream_url,
                         playback_headers,
                         iframe_src,
@@ -1449,19 +1478,19 @@ class DLStreamsExtractor(BaseExtractor):
                     )
                 else:
                     stream_url = await self._with_premium_token(
-                        session, stream_url, playback_headers
+                        entry_session, stream_url, playback_headers
                     )
                 budget = _remaining()
                 if is_pin and not last_pin_try:
                     budget = min(budget, self.PIN_ATTEMPT_BUDGET)
                 is_requested = bool(requested_player and candidate == requested_player)
                 # Validate the stream on its own route: a stream host excluded
-                # from WARP (e.g. 7odxv0l067ka.net) must be probed direct.
-                stream_session = (
-                    await self._get_session(stream_url)
-                    if _cfg._is_warp_excluded(stream_url)
-                    else session
+                # from WARP (e.g. 7odxv0l067ka.net) uses direct while restoring
+                # entry_session/entry_proxy when the stream host is not excluded.
+                stream_session = await self._session_for_url(
+                    stream_url, entry_session, entry_proxy
                 )
+                stream_proxy = getattr(self, "_session_proxy", None)
                 if not await self._is_stream_alive(
                     stream_session, stream_url, playback_headers, budget=budget, is_requested=is_requested
                 ):
@@ -1492,7 +1521,7 @@ class DLStreamsExtractor(BaseExtractor):
                 if fallback is None or rank < fallback[0]:
                     fallback = (
                         rank, candidate, stream_url, playback_headers,
-                        self._last_validated_manifest,
+                        self._last_validated_manifest, stream_proxy, stream_session,
                     )
                 slow_players += rank[0]
                 if slow_players >= 2:
@@ -1510,7 +1539,10 @@ class DLStreamsExtractor(BaseExtractor):
                 continue
 
         if fallback:
-            _, candidate, stream_url, playback_headers, manifest = fallback
+            _, candidate, stream_url, playback_headers, manifest, fb_proxy, fb_session = fallback
+            self.session = fb_session
+            self._session_proxy = fb_proxy
+            self.last_used_proxy = fb_proxy
             logger.info("DLStreams: no ideal player, using best available %s", candidate)
             self._pin_player(channel_id, candidate, requested_player=requested_player)
             self._last_validated_manifest = manifest
