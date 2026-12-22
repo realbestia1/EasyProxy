@@ -1,6 +1,6 @@
-"""HTSport extractor (htsport.org / htsport.me / htsport.info / htsport.cc).
+"""HTSport extractor (htsport.xyz / htsport.ws / htsport.org / htsport.me / htsport.info / htsport.cc).
 
-Parses channel and event pages on htsport.org (e.g. sportunohd.htm, calciohd.htm),
+Parses channel and event pages on htsport.xyz (e.g. sportunohd.htm, calciohd.htm),
 extracts the embedded player iframe and delegates resolution to the appropriate
 extractor (Matchora, DLStreams, Freeshot/WideIPTV, etc.).
 """
@@ -24,12 +24,12 @@ from extractors.matchora import MatchoraExtractor
 
 logger = logging.getLogger(__name__)
 
-SITE_URL = "https://htsport.org"
+SITE_URL = "https://htsport.xyz"
 PAGE_CACHE_TTL = 180  # 3 minuti di cache
 
 
 class HTSportExtractor(BaseExtractor):
-    """Extractor per pagine ed eventi di htsport.org."""
+    """Extractor per pagine ed eventi di htsport.xyz."""
 
     # DLStreams delegation can take up to 120s; give the whole chain headroom.
     REQUEST_TIMEOUT_TOTAL = 130
@@ -39,7 +39,7 @@ class HTSportExtractor(BaseExtractor):
         self.base_headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Referer": "https://htsport.org/",
+            "Referer": "https://htsport.xyz/",
         }
         self.proxies = proxies or _cfg.GLOBAL_PROXIES
         self._cache: Dict[str, tuple[float, dict]] = {}
@@ -212,7 +212,7 @@ class HTSportExtractor(BaseExtractor):
 
         # 4. Flusso M3U8 diretto
         if ".m3u8" in raw_iframe_url:
-            ref = embedded_source or (page_url if "htsport" in page_url else "https://htsport.org/")
+            ref = embedded_source or (page_url if "htsport" in page_url else "https://htsport.xyz/")
             return self._result(raw_iframe_url, {"Referer": ref, "User-Agent": headers["User-Agent"]})
 
         # 5. Fallback: ispezione HTML dell'iframe per estrarre m3u8 o iframe innidato
