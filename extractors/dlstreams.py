@@ -396,6 +396,16 @@ class DLStreamsExtractor(BaseExtractor):
     PIN_RETRIES = 2
     PIN_RETRY_DELAY = 2.0
     PIN_ATTEMPT_BUDGET = 15.0
+    # The Cloudflare Turnstile gate on the premium player (dembed.st) can fail
+    # in the automated browser ("Verification failed. Reload the page."). One
+    # bounded attempt keeps a broken gate from burning the whole extraction
+    # budget and minutes of zapping before falling back to a working player.
+    PREMIUM_SOLVE_TIMEOUT_SECONDS = 30.0
+    # Once the gate fails, retry the browser solve only after this backoff:
+    # while it is in force the premium candidates are not tried first and the
+    # solve is skipped, so every channel does not pay the 30s attempt again.
+    PREMIUM_GATE_BACKOFF_SECONDS = 1800.0
+    _premium_gate_down_until: float = 0.0
 
     def __init__(self, request_headers: dict = None, proxies: list = None, bypass_warp: bool = False):
         super().__init__(request_headers or {}, proxies, extractor_name="dlstreams", bypass_warp=bypass_warp)
@@ -419,13 +429,26 @@ class DLStreamsExtractor(BaseExtractor):
     def _route_key(self) -> tuple:
         return (self._forced_proxy, self._force_direct, self.bypass_warp_active)
 
+    def _turnstile_player_urls(self, channel_id: str) -> set[str]:
+        """Candidates embedding the Turnstile-gated premium player (dembed.st)."""
+        origin = self.entry_origin.rstrip("/")
+        return {
+            f"{origin}/stream/stream-{channel_id}.php",
+            f"{origin}/watch/stream-{channel_id}.php",
+        }
+
     def _prioritize_player_urls(
         self, channel_id: str, requested_url: str = ""
     ) -> list[str]:
         players = self._build_player_urls(channel_id)
-        # Honour an explicit player request.
+        # Honour an explicit player request — unless it is a Turnstile-gated
+        # candidate and the gate is in failure backoff: then the fast
+        # non-gated players come first and the requested one stays in its
+        # default (last) position instead of stalling every request.
         requested_player = urlparse(requested_url)._replace(query="", fragment="").geturl()
-        if requested_player in players:
+        gate_down = time.monotonic() < type(self)._premium_gate_down_until
+        requested_is_gated = requested_player in self._turnstile_player_urls(channel_id)
+        if requested_player in players and not (gate_down and requested_is_gated):
             players.remove(requested_player)
             players.insert(0, requested_player)
         # Re-scrapes (playlist refreshes, token expiry, 429s) must keep the
@@ -436,11 +459,14 @@ class DLStreamsExtractor(BaseExtractor):
         pinned = (self._player_preference.get((channel_id, requested_player, self._route_key())) or (None,))[0]
         if not pinned and not requested_player:
             pinned = (self._player_preference.get((channel_id, "", self._route_key())) or (None,))[0]
-        if (
-            pinned in players
-            and players[0] != pinned
-            and requested_player not in players
-        ):
+        if pinned in players and players[0] != pinned:
+            # The pin is keyed by the requested player too: when it differs
+            # from the explicit request, a previous extraction already found
+            # that the requested player does not work and validated a fallback
+            # (e.g. a Turnstile-gated premium Player 1 the solver cannot pass).
+            # Start from the validated player so the next request does not pay
+            # the gate again; if the requested player was the winner, the pin
+            # equals players[0] and nothing changes.
             players.remove(pinned)
             players.insert(0, pinned)
         return players
@@ -800,6 +826,11 @@ class DLStreamsExtractor(BaseExtractor):
         """Solve Turnstile on the premium player and return the full solution dict."""
         if str(os.getenv("DLSTREAMS_TURNSTILE_SOLVER", "1")).strip().lower() in {"0", "off", "false", "no"}:
             return None
+        if time.monotonic() < type(self)._premium_gate_down_until:
+            logger.debug(
+                "DLStreams: premium Turnstile gate in failure backoff, skipping solve"
+            )
+            return None
         try:
             from services.turnstile_cdp import solve_premium_ticket
         except Exception as e:
@@ -815,13 +846,23 @@ class DLStreamsExtractor(BaseExtractor):
             solution = await solve_premium_ticket(
                 page_url,
                 proxy=proxy,
+                timeout=self.PREMIUM_SOLVE_TIMEOUT_SECONDS,
                 parent_url=parent_url,
+                attempts=1,
             )
         except Exception as e:
             logger.warning("DLStreams: premium solver failed: %s", e)
-            return None
+            solution = None
         if not solution or not solution.get("success") or not solution.get("ticket"):
+            type(self)._premium_gate_down_until = (
+                time.monotonic() + self.PREMIUM_GATE_BACKOFF_SECONDS
+            )
+            logger.info(
+                "DLStreams: premium Turnstile gate failed, backing off %.0fs",
+                self.PREMIUM_GATE_BACKOFF_SECONDS,
+            )
             return None
+        type(self)._premium_gate_down_until = 0.0
         logger.info("DLStreams: premium ticket obtained for %s", page_url)
         return solution
 
@@ -1244,8 +1285,13 @@ class DLStreamsExtractor(BaseExtractor):
                 iframe_headers = headers.copy()
                 iframe_headers["Referer"] = candidate
                 iframe_headers["Origin"] = self.entry_origin
+                iframe_session = (
+                    await self._get_session(iframe_src)
+                    if _cfg._is_warp_excluded(iframe_src)
+                    else session
+                )
                 
-                async with session.get(iframe_src, headers=iframe_headers, timeout=_timeout(self.CANDIDATE_TIMEOUT_SECONDS)) as resp:
+                async with iframe_session.get(iframe_src, headers=iframe_headers, timeout=_timeout(self.CANDIDATE_TIMEOUT_SECONDS)) as resp:
                     if resp.status != 200:
                         logger.debug("DLStreams: iframe %s returned status %s", iframe_src, resp.status)
                         failures.append(f"{candidate}: player iframe HTTP {resp.status}")
@@ -1409,8 +1455,15 @@ class DLStreamsExtractor(BaseExtractor):
                 if is_pin and not last_pin_try:
                     budget = min(budget, self.PIN_ATTEMPT_BUDGET)
                 is_requested = bool(requested_player and candidate == requested_player)
+                # Validate the stream on its own route: a stream host excluded
+                # from WARP (e.g. 7odxv0l067ka.net) must be probed direct.
+                stream_session = (
+                    await self._get_session(stream_url)
+                    if _cfg._is_warp_excluded(stream_url)
+                    else session
+                )
                 if not await self._is_stream_alive(
-                    session, stream_url, playback_headers, budget=budget, is_requested=is_requested
+                    stream_session, stream_url, playback_headers, budget=budget, is_requested=is_requested
                 ):
                     logger.info("DLStreams: stream from %s is dead, trying next player", candidate)
                     failures.append(f"{candidate}: stream dead/unplayable")
@@ -1487,7 +1540,10 @@ class DLStreamsExtractor(BaseExtractor):
                 proxy_url = forced
             else:
                 proxy_url = await get_preferred_proxy_for_url(target_url, "dlstreams", self.proxies, self.bypass_warp_active)
-        if proxy_url is None and not self._force_direct and not _cfg.is_direct_connection_allowed(self.bypass_warp_active):
+        if proxy_url is None and not self._force_direct and not (
+            _cfg.is_direct_connection_allowed(self.bypass_warp_active)
+            or _cfg._is_warp_excluded(target_url)
+        ):
             raise ExtractorError(
                 "DLStreams: no usable proxy route; direct fallback disabled "
                 f"[{self._route_diagnostic(target_url)}]"
