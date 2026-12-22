@@ -133,7 +133,10 @@ class BaseExtractor:
             proxy = await get_preferred_proxy_for_url(url, self.extractor_name, self.proxies or _cfg.GLOBAL_PROXIES, self.bypass_warp_active)
         if proxy and self.bypass_warp_active and _cfg.is_warp_proxy_url(proxy):
             proxy = None
-        if proxy is None and not self._force_direct and not _cfg.is_direct_connection_allowed(self.bypass_warp_active):
+        if proxy is None and not self._force_direct and not (
+            _cfg.is_direct_connection_allowed(self.bypass_warp_active)
+            or _cfg._is_warp_excluded(url or "")
+        ):
             raise ClientConnectionError(
                 "No proxy route available; direct fallback disabled"
             )
