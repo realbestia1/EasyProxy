@@ -35,7 +35,8 @@ _EXTRACT_INFLIGHT: dict[tuple, asyncio.Task] = {}
 # cannot keep a browser process alive forever.
 _EXTRACT_FAILS: dict[str, int] = {}
 _EXTRACT_BACKOFF_UNTIL: dict[str, float] = {}
-EXTRACT_FAIL_BACKOFF_SECONDS = 300.0
+EXTRACT_FAIL_BACKOFF_SECONDS = 30.0
+EXTRACT_FAIL_BACKOFF_MAX_SECONDS = 300.0
 _EXTRACT_MAPS_MAX = 512
 
 # Admin panel: what the extractor endpoint is doing right now and recently.
@@ -119,11 +120,26 @@ def _trim(map_: dict) -> None:
         map_.pop(next(iter(map_)), None)
 
 
-def _note_extract_failure(url: str) -> None:
+def _note_extract_failure(url: str, error: BaseException) -> None:
+    # Requests joined to one extraction all receive the same exception object:
+    # it is one failure, however many players were waiting.
+    if getattr(error, "_extract_failure_noted", False):
+        return
+    error._extract_failure_noted = True
+    now = time.monotonic()
+    # Old failures do not count against a channel that breaks again much later.
+    if now - _EXTRACT_BACKOFF_UNTIL.get(url, now) > EXTRACT_FAIL_BACKOFF_MAX_SECONDS:
+        _EXTRACT_FAILS.pop(url, None)
     count = _EXTRACT_FAILS.get(url, 0) + 1
     _EXTRACT_FAILS[url] = count
+    # 1st failure: no pause. Then 30s, 60s, 120s, 240s, 300s.
+    wait = 0.0
     if count >= 2:
-        _EXTRACT_BACKOFF_UNTIL[url] = time.monotonic() + EXTRACT_FAIL_BACKOFF_SECONDS
+        wait = min(
+            EXTRACT_FAIL_BACKOFF_MAX_SECONDS,
+            EXTRACT_FAIL_BACKOFF_SECONDS * 2 ** min(count - 2, 4),
+        )
+    _EXTRACT_BACKOFF_UNTIL[url] = now + wait
     _trim(_EXTRACT_FAILS)
     _trim(_EXTRACT_BACKOFF_UNTIL)
 
@@ -772,7 +788,7 @@ class HLSProxyExtractorHandlerMixin:
                 raise
             failed = True
             if url:
-                _note_extract_failure(url)
+                _note_extract_failure(url, e)
             if isinstance(e, RateLimitError):
                 logger.warning(
                     "⏳ Extractor rate limited: %s [%s]",

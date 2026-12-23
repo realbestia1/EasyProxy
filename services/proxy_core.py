@@ -674,7 +674,18 @@ class HLSProxyCoreMixin:
         return self.warp_status
 
     async def _run_warp_control(self, action: str) -> int:
-        """Run the explicit userspace WARP control action."""
+        """Run one WARP control action at a time.
+
+        Two overlapping restarts leave an orphan on port 1080 and a stale PID
+        file, after which every later restart silently does nothing.
+        """
+        lock = getattr(self, "_warp_control_lock", None)
+        if lock is None:
+            lock = self._warp_control_lock = asyncio.Lock()
+        async with lock:
+            return await self._run_warp_control_unlocked(action)
+
+    async def _run_warp_control_unlocked(self, action: str) -> int:
         if os.name == "nt" or not os.path.exists("/bin/sh"):
             wp_bin = _wireproxy_binary()
             if not wp_bin:

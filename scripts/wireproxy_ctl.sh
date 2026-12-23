@@ -108,12 +108,25 @@ start_wireproxy() {
     "$WIREPROXY_BIN" -c "$WIREPROXY_CONFIG" >>"$LOG_FILE" 2>&1 &
     pid=$!
     printf '%s\n' "$pid" > "$PID_FILE"
+    # A bind failure (port already in use) kills it right after the spawn.
+    sleep 1
+    if ! pid_is_wireproxy "$pid"; then
+        rm -f "$PID_FILE"
+        echo "wireproxy exited right after start:" >&2
+        tail -n 1 "$LOG_FILE" >&2 || true
+        return 1
+    fi
     echo "Started wireproxy (pid ${pid}) on ${SOCKS_BIND}."
 }
 
 stop_wireproxy() {
     pid=$(read_pid 2>/dev/null || true)
     if [ -z "$pid" ] || ! pid_is_wireproxy "$pid"; then
+        # A lost PID file must not leave an orphan holding the SOCKS port.
+        if pkill -KILL -f "wireproxy -c ${WIREPROXY_CONFIG}" 2>/dev/null; then
+            echo "Killed orphan wireproxy." >&2
+            sleep 1
+        fi
         rm -f "$PID_FILE"
         rm -f "$WIREPROXY_CONFIG"
         echo "wireproxy not running."
