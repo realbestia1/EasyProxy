@@ -182,12 +182,8 @@ class HLSProxyStreamingMixin:
 
     @staticmethod
     def _is_image_magic(data: bytes) -> bool:
-        """True if data starts with PNG signature or RIFF....WEBP."""
-        if not data:
-            return False
-        if data[:8] == HLSProxyStreamingMixin._PNG_SIG:
-            return True
-        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+        """True if data starts with PNG, RIFF....WEBP, or GIF87a/GIF89a."""
+        return _shared.is_image_magic(data)
 
     @classmethod
     def _is_image_url(cls, url: str) -> bool:
@@ -197,7 +193,7 @@ class HLSProxyStreamingMixin:
     @staticmethod
     def _is_valid_ts(data: bytes) -> bool:
         """Unwrapped payload is usable only with repeated TS sync bytes."""
-        if not data or len(data) <= 188 * 2:
+        if not data or len(data) <= 188 * 2 or HLSProxyStreamingMixin._is_image_magic(data):
             return False
         return data[0] == 0x47 and data[188] == 0x47 and data[376] == 0x47
 
@@ -1893,7 +1889,7 @@ class HLSProxyStreamingMixin:
                                                         q_headers["Content-Range"] = q_range
                                                     return web.Response(body=q_body, status=q_status, headers=q_headers)
                                                 q_headers["Access-Control-Allow-Origin"] = "*"
-                                                is_image = q_headers.get("content-type", "").startswith("image/") or q_body[:8] == b"\x89PNG\r\n\x1a\n"
+                                                is_image = q_headers.get("content-type", "").startswith("image/") or self._is_image_magic(q_body)
                                                 if is_image or request.path.endswith(".ts") or stream_url.endswith(".ts"):
                                                     q_body = await asyncio.to_thread(self._strip_fake_png_header_from_ts, q_body)
                                                     set_response_header(q_headers, "Content-Type", "video/mp2t")
@@ -2337,11 +2333,7 @@ class HLSProxyStreamingMixin:
                 # Streaming normale per altri tipi di contenuto (segmenti binari)
                 # Il body è già stato letto in content_bytes, usiamo quello.
                 segment_was_stripped = False
-                is_wrapped_image_segment = (
-                    is_image_payload
-                    or content_bytes[:8] == b"\x89PNG\r\n\x1a\n"
-                    or (content_bytes[:4] == b"RIFF" and content_bytes[8:12] == b"WEBP")
-                )
+                is_wrapped_image_segment = is_image_payload or self._is_image_magic(content_bytes)
                 if (
                     request.path.endswith(".ts")
                     or stream_url.endswith(".ts")
@@ -2416,7 +2408,7 @@ class HLSProxyStreamingMixin:
                     response_headers.pop("Accept-Ranges", None)
                 elif is_wrapped_image_segment:
                     # An image segment was received, but no valid TS could be unwrapped (static ad/placeholder banner)
-                    if content_bytes[:8] == b"\x89PNG\r\n\x1a\n" or (content_bytes[:4] == b"RIFF" and content_bytes[8:12] == b"WEBP"):
+                    if self._is_image_magic(content_bytes):
                         logger.warning(
                             "Dropped non-video static image segment (%d bytes, no TS sync byte) [%s]",
                             len(content_bytes),
@@ -2769,7 +2761,7 @@ class HLSProxyStreamingMixin:
                     return None
                 body = await fr_resp.read()
                 fr_headers = getattr(fr_resp, "headers", None) or {}
-                is_image = fr_headers.get("content-type", "").startswith("image/") or body[:8] == b"\x89PNG\r\n\x1a\n"
+                is_image = fr_headers.get("content-type", "").startswith("image/") or self._is_image_magic(body)
                 if is_image or request.path.endswith(".ts") or stream_url.endswith(".ts"):
                     body = await asyncio.to_thread(self._strip_fake_png_header_from_ts, body)
                 rh = {

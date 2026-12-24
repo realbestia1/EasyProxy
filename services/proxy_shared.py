@@ -369,4 +369,13 @@ def get_active_streams() -> list:
     return active
 
 
+def is_image_magic(data: bytes) -> bool:
+    """True when bytes begin with a PNG, RIFF....WEBP, or GIF87a/GIF89a header."""
+    if not data:
+        return False
+    if data[:8] == b"\x89PNG\r\n\x1a\n" or data[:6] in (b"GIF87a", b"GIF89a"):
+        return True
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+
+
 # Commonly used stdlib modules exposed via star import for downstream compatibility

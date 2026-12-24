@@ -619,10 +619,13 @@ class DLStreamsExtractor(BaseExtractor):
     @staticmethod
     def _segment_looks_like_image(segment_url: str, content_type: str, head: bytes) -> bool:
         """True when a segment is (or may be) an image container instead of raw TS."""
+        from services.proxy_shared import is_image_magic
+
+        # GIF87a/GIF89a starts with 0x47 ('G'), the MPEG-TS sync byte: check image magic first.
+        if is_image_magic(head):
+            return True
         if head[:1] == b"\x47":
             return False  # already clean MPEG-TS
-        if head.startswith(b"\x89PNG\r\n\x1a\n") or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
-            return True
         low = (segment_url or "").lower()
         return (
             (content_type or "").startswith("image/")

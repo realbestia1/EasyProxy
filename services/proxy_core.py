@@ -1007,20 +1007,59 @@ class HLSProxyCoreMixin:
         return bytes(out)
 
     @staticmethod
+    def _gif_ts(content: bytes) -> bytes | None:
+        """Unwrap MPEG-TS hidden in GIF87a/GIF89a pixels behind TIKTIKGF."""
+        try:
+            import io
+            from PIL import Image
+
+            img = Image.open(io.BytesIO(content))
+            pix = img.convert("RGB").tobytes()[0::3]
+        except Exception:
+            return None
+        out = bytearray()
+        pos = 0
+        n = len(pix)
+        while pos < n:
+            ff = pix.find(0xFF, pos)
+            if ff == -1 or ff + 1 >= n:
+                out.extend(pix[pos : n if ff == -1 else ff + 1])
+                break
+            if ff > pos:
+                out.extend(pix[pos:ff])
+            nxt = pix[ff + 1]
+            out.append(0xFF if nxt == 0x01 else (0x31 if nxt == 0x02 else nxt))
+            pos = ff + 2
+        idx = out.find(b"TIKTIKGF")
+        if idx < 0 or idx + 12 > len(out):
+            return None
+        length = int.from_bytes(out[idx + 8 : idx + 12], "big")
+        if length <= 0 or idx + 12 + length > len(out):
+            return None
+        try:
+            ts = gzip.decompress(bytes(out[idx + 12 : idx + 12 + length]))
+        except Exception:
+            return None
+        if len(ts) > 188 and ts[0] == 0x47 and ts[188] == 0x47:
+            return ts
+        return None
+
+    @staticmethod
+    def _is_image_magic(data: bytes) -> bool:
+        """True if data starts with PNG, RIFF....WEBP, or GIF87a/GIF89a."""
+        return _shared.is_image_magic(data)
+
+    @staticmethod
     def _unwrap_image_ts_payload(content: bytes) -> bytes | None:
         """Recover raw MPEG-TS wrapped in an image container.
 
-        daddyliveplayer.st / dlive.sx obfuscate premium channels by shipping
-        every segment as a WebP/PNG image. The real TS payload is either the
-        EXIF chunk (WebP), the bytes after the PNG IEND chunk, a gzip
-        payload hidden in the PNG pixel data behind a "TIKTIKPX" magic and a
-        big-endian length, a raw payload behind "TIKTIKRAW", a gzip payload
-        behind "TIKTIKTSGZ", or plain TS bytes detectable via the 0x47 sync
-        pattern. Mirrors the provider's own JS unwrapper (unwrap/webpExifTS/
-        pngIendTS/unwrapPixels + TRAW/TSGZ/generic 0x47 scan).
+        daddyliveplayer.st / dlive.sx / dembed.st obfuscate premium channels by
+        shipping segments as WebP/PNG/GIF images.
         """
         if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
             return HLSProxyCoreMixin._webp_exif_ts(content)
+        if content[:6] in (b"GIF87a", b"GIF89a"):
+            return HLSProxyCoreMixin._gif_ts(content)
         is_png = content.startswith(b"\x89PNG\r\n\x1a\n")
 
         if is_png:
@@ -1143,10 +1182,8 @@ class HLSProxyCoreMixin:
         if not content:
             return content
 
-        png_sig = b"\x89PNG\r\n\x1a\n"
-        is_image = content.startswith(png_sig) or (
-            content.startswith(b"RIFF") and content[8:12] == b"WEBP"
-        )
+        is_gif = content[:6] in (b"GIF87a", b"GIF89a")
+        is_image = HLSProxyCoreMixin._is_image_magic(content)
         if is_image:
             unwrapped = HLSProxyCoreMixin._unwrap_image_ts_payload(content)
             if unwrapped is not None:
@@ -1156,10 +1193,9 @@ class HLSProxyCoreMixin:
                 )
                 return unwrapped
 
-        # Fast path: not a PNG/WebP wrapper -> nothing to do. WebP wrappers
-        # whose image payload does not decode (a fake RIFF/WEBP header glued
-        # in front of the TS) still need the sync-byte scan below.
-        if not is_image:
+        # Fast path: not a PNG/WebP/GIF wrapper -> nothing to do.
+        # GIF89a starts with 0x47 ('G'): never fall into the raw 0x47 sync scan.
+        if not is_image or is_gif:
             return content
 
         # Generic path: scan for the first TS sync byte (0x47) that repeats at
@@ -1167,7 +1203,7 @@ class HLSProxyCoreMixin:
         scan_limit = min(4096, len(content) - 188)
         for i in range(0, scan_limit):
             if content[i] == 0x47 and content[i + 188] == 0x47:
-                if i <= 8:
+                if i == 0:
                     return content  # already a clean TS
                 payload = content[i:]
                 # Sanity-check a few more packet boundaries to avoid false positives.
