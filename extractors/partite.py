@@ -7,7 +7,7 @@ import urllib.parse
 
 from extractors.base import BaseExtractor, ExtractorError
 
-DEFAULT_BASE_URL = "https://www.partite.cc"
+DEFAULT_BASE_URL = "https://www.partite-diretta.cc"
 PARTITE_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
@@ -80,6 +80,9 @@ class PartiteExtractor(BaseExtractor):
 
         parsed = urllib.parse.urlsplit(url)
         base_url = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else DEFAULT_BASE_URL
+        # Links made before the site moved keep working on the new domain.
+        if (parsed.hostname or "").lower().endswith("partite.cc"):
+            base_url = DEFAULT_BASE_URL
         params, referer = await self._resolve_grant_params(url, base_url)
         params["_"] = str(int(time.time() * 1000))
 
