@@ -69,12 +69,17 @@ class TVizleExtractor(BaseExtractor):
             "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
         }
         candidate = None
+        external_only = False
         try:
             resp = await self._make_request(url, headers=page_headers, retries=1)
             if resp.status == 200:
                 candidate = self._pick_stream(resp.text, origin)
+                external_only = not candidate and "sitesinde izle" in resp.text
         except Exception as exc:
             logger.debug("TVizle: page fetch failed (%s), using /api/yayin fallback", exc)
+
+        if external_only:
+            raise ExtractorError(f"TVizle: {slug} has no stream on tvizle.tr (broadcaster link only)")
 
         if not candidate:
             candidate = f"{origin}/api/yayin?c={slug}&i=0"

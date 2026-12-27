@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from urllib.parse import urljoin
+import config as _cfg
 from extractors.base import BaseExtractor, ExtractorError
 
 logger = logging.getLogger(__name__)
@@ -12,6 +13,39 @@ class VoeExtractor(BaseExtractor):
     def __init__(self, request_headers: dict, proxies: list = None, bypass_warp: bool = False):
         super().__init__(request_headers, proxies, extractor_name="voe", bypass_warp=bypass_warp)
 
+    async def _fetch_text(self, url: str) -> tuple[str, str]:
+        """Fetch text via BaseExtractor, falling back to curl_cffi on the same route."""
+        try:
+            resp = await self._make_request(url)
+            return resp.text, resp.url
+        except ExtractorError as base_err:
+            # Resolve route first so direct-disabled rules are never bypassed.
+            try:
+                proxy = await self._resolve_proxy(url)
+            except Exception:
+                raise base_err
+            from services.proxy_shared import get_curl_async_session
+
+            async_session_cls = get_curl_async_session()
+            if async_session_cls is None:
+                raise base_err
+            proxies = _cfg.get_curl_proxy_map(proxy) if proxy else None
+            try:
+                async with async_session_cls(impersonate="chrome124") as curl_session:
+                    c_resp = await curl_session.get(
+                        url,
+                        headers={"User-Agent": self.base_headers["User-Agent"]},
+                        proxies=proxies,
+                        timeout=15.0,
+                        allow_redirects=True,
+                    )
+                    status = int(getattr(c_resp, "status_code", 0) or 0)
+                    if 200 <= status < 300 and (c_resp.text or ""):
+                        return c_resp.text, str(getattr(c_resp, "url", url) or url)
+            except Exception as curl_err:
+                logger.debug("VOE: curl_cffi fallback failed for %s: %s", url, curl_err)
+            raise base_err
+
     async def _fetch_external_scripts(self, url: str, text: str) -> list[str]:
         """Fetch all external JS files linked in the page and return their content."""
         results = []
@@ -19,8 +53,8 @@ class VoeExtractor(BaseExtractor):
         for src in script_srcs:
             try:
                 script_url = urljoin(url, src)
-                resp = await self._make_request(script_url)
-                results.append(resp.text)
+                script_text, _ = await self._fetch_text(script_url)
+                results.append(script_text)
             except Exception as e:
                 logger.debug(f"VOE: failed to fetch external script {src}: {e}")
         return results
@@ -88,8 +122,7 @@ class VoeExtractor(BaseExtractor):
 
     async def extract(self, url: str, redirect_count: int = 0, **kwargs) -> dict:
         self._apply_routing_kwargs(url, kwargs)
-        resp = await self._make_request(url)
-        text = resp.text
+        text, url = await self._fetch_text(url)
 
         # 1. Handle JS redirects
         redirect_patterns = [
@@ -125,8 +158,7 @@ class VoeExtractor(BaseExtractor):
 
     async def _extract_obfuscated(self, url: str, text: str, match: re.Match) -> dict:
         script_url = urljoin(url, match.group(2))
-        resp_script = await self._make_request(script_url)
-        script_text = resp_script.text
+        script_text, _ = await self._fetch_text(script_url)
 
         luts_pattern = r"(\[(?:'\W{2}'[,\]]){1,9})"
         luts_match = re.search(luts_pattern, script_text, re.DOTALL)

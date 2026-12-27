@@ -109,12 +109,20 @@ function stubEl(tag = 'div') {
   o.getAttribute = (k) => (k in o._attrs ? o._attrs[k] : null);
   o.removeAttribute = (k) => { delete o._attrs[k]; };
   o.hasAttribute = (k) => k in o._attrs;
-  o.appendChild = (c) => { if (c && typeof c === 'object') { o.children.push(c); try { c.parentNode = o; c.parentElement = o; } catch (e) {} } return c; };
+  const _enqueue = (c) => {
+    if (c && typeof c === 'object') {
+      o.children.push(c);
+      try { c.parentNode = o; c.parentElement = o; } catch (e) {}
+      if (c.tagName === 'SCRIPT' && c.src) _pendingScripts.push(c);
+    }
+    return c;
+  };
+  o.appendChild = _enqueue;
   o.removeChild = (c) => { const i = o.children.indexOf(c); if (i >= 0) o.children.splice(i, 1); return c; };
   o.remove = () => {};
-  o.insertBefore = (n) => { if (n) o.children.push(n); return n; };
+  o.insertBefore = (n) => _enqueue(n);
   o.replaceChild = (n, old) => old;
-  o.append = (...n) => n.forEach(x => o.children.push(x));
+  o.append = (...n) => n.forEach(_enqueue);
   o.insertAdjacentHTML = (p, h) => { o._html += String(h ?? ''); };
   o.insertAdjacentElement = (p, e) => e;
   o.cloneNode = () => stubEl(tag);
@@ -148,12 +156,58 @@ const urls = { href: INPUT, protocol: u.protocol, host: u.host, hostname: u.host
   toString() { return urls.href; }, reload() {}, replace() {}, assign() {} };
 
 const _els = {};
+const _metaEls = [];
+const _pendingScripts = [];
+
+class StubXHR {
+  open(method, url) { this._method = method || 'GET'; this._url = new URL(String(url), ORIGIN).href; this.readyState = 1; }
+  setRequestHeader(k, v) { (this._headers ??= {})[k] = v; }
+  addEventListener(t, f) { (this._listeners ??= {})[t] = (this._listeners[t] || []).concat(f); }
+  removeEventListener() {}
+  abort() {}
+  send(body) {
+    realFetch(this._url, { method: this._method, body, headers: { Referer: finalUrl, Origin: ORIGIN, ...(this._headers || {}) } })
+      .then(async (r) => {
+        this.status = r.status;
+        this.responseText = await r.text();
+        this.response = this.responseText;
+        this.readyState = 4;
+        this.onload?.();
+        this.onreadystatechange?.();
+        (this._listeners?.load || []).forEach(fn => fn());
+      })
+      .catch((err) => { this.onerror?.(err); (this._listeners?.error || []).forEach(fn => fn(err)); });
+  }
+}
+
+function capturePlayerUrl(u) {
+  const s = String(u || '').trim();
+  if (/\.m3u8(\?|$)/i.test(s) || /^https?:\/\//i.test(s)) {
+    L('PLAYER-URL', s);
+    if (/\.m3u8(\?|$)/i.test(s)) {
+      if (!hlsUrl) hlsUrl = s;
+    } else if (!fallbackUrl) {
+      fallbackUrl = s;
+    }
+  }
+}
+
 const doc = {
   body: stubEl('body'), head: stubEl('head'), documentElement: stubEl('html'),
   createElement: t => stubEl(t), createTextNode: () => stubEl('#text'),
   getElementById: (id) => { if (!_els[id]) { _els[id] = stubEl('div'); _els[id].id = id; _els[id].parentNode = doc.body; } return _els[id]; },
-  querySelector: (s) => { const key = `q:${s}`; if (!_els[key]) { _els[key] = stubEl('div'); _els[key].parentNode = doc.body; } return _els[key]; },
-  querySelectorAll: () => [], getElementsByTagName: () => { const s = stubEl('script'); s.parentNode = doc.head; return [s]; },
+  querySelector: (s) => {
+    const mm = String(s || '').match(/meta\[name=["']?([^"'\]]+)["']?\]/i);
+    if (mm) return _metaEls.find(x => x.name.toLowerCase() === mm[1].toLowerCase()) || null;
+    const key = `q:${s}`;
+    if (!_els[key]) { _els[key] = stubEl('div'); _els[key].parentNode = doc.body; }
+    return _els[key];
+  },
+  querySelectorAll: (s) => (String(s || '').toLowerCase().includes('meta') ? _metaEls : []),
+  getElementsByTagName: (t) => {
+    if (String(t || '').toLowerCase() === 'meta') return _metaEls;
+    const s = stubEl('script'); s.parentNode = doc.head; return [s];
+  },
   getElementsByClassName: () => [], addEventListener() {}, removeEventListener() {},
   cookie: '', readyState: 'complete', title: '', location: urls, currentScript: stubEl('script'),
   scripts: [], forms: [], images: [], write() {}, writeln() {}, open() {}, close() {},
@@ -172,7 +226,25 @@ const win = {
   setTimeout: (fn, ms) => setTimeout(fn, Math.min(Number(ms) || 0, 5000)),
   clearTimeout, setInterval: (fn, ms) => setInterval(fn, Math.max(Number(ms) || 0, 50)),
   clearInterval, requestAnimationFrame: cb => setTimeout(() => cb(Date.now()), 16), cancelAnimationFrame: clearTimeout,
-  fetch: realFetch, XMLHttpRequest: undefined,
+  fetch: realFetch, XMLHttpRequest: StubXHR,
+  jwplayer: () => {
+    const api = {
+      setup(cfg) {
+        if (cfg && typeof cfg === 'object') {
+          capturePlayerUrl(cfg.file);
+          for (const s of (cfg.sources || [])) capturePlayerUrl(s?.file);
+          for (const p of (cfg.playlist || [])) {
+            capturePlayerUrl(p?.file);
+            for (const s of (p?.sources || [])) capturePlayerUrl(s?.file);
+          }
+        }
+        return api;
+      },
+      on() { return api; }, once() { return api; }, load(src) { capturePlayerUrl(src); return api; },
+      play() {}, pause() {}, getState() { return 'idle'; }, remove() {},
+    };
+    return api;
+  },
   atob: s => Buffer.from(String(s), 'base64').toString('latin1'),
   btoa: s => Buffer.from(String(s), 'latin1').toString('base64'),
   TextDecoder, TextEncoder, WebAssembly, performance: globalThis.performance,
@@ -240,6 +312,8 @@ sandbox.Blob = Blob; sandbox.Response = undiciModule ? undiciModule.Response : R
 sandbox.Request = undiciModule ? undiciModule.Request : Request;
 sandbox.Headers = undiciModule ? undiciModule.Headers : Headers;
 sandbox.AbortController = AbortController;
+sandbox.XMLHttpRequest = StubXHR;
+sandbox.jwplayer = win.jwplayer;
 for (const name of ['HTMLVideoElement', 'HTMLMediaElement', 'HTMLElement', 'HTMLDivElement', 'HTMLIFrameElement',
   'HTMLScriptElement', 'HTMLAnchorElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLImageElement',
   'Element', 'Node', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'SVGElement', 'DocumentFragment']) {
@@ -324,7 +398,14 @@ async function verifyAndFinish(url) {
   urls.origin = base.origin; urls.host = base.host; urls.hostname = base.hostname;
   L('PAGE', pageRes.status, finalUrl, 'len', html.length);
 
-  // Inline scripts only: the external ones (hls.js, /plum.js) are stubbed above.
+  for (const mm of html.matchAll(/<meta\s+name=["']([^"']+)["']\s+content=["']([^"']+)["']/gi)) {
+    const mel = stubEl('meta');
+    mel.name = mm[1]; mel.content = mm[2];
+    mel._attrs.name = mm[1]; mel._attrs.content = mm[2];
+    _metaEls.push(mel);
+  }
+
+  // Run inline scripts and dynamically appended same-origin bundle scripts.
   const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)]
     .map((m, index) => ({ attrs: m[1], body: m[2], index }))
     .filter(s => !/\bsrc\s*=/i.test(s.attrs) && s.body && s.body.trim().length > 0);
@@ -339,6 +420,26 @@ async function verifyAndFinish(url) {
       L('RAN inline', s.index, s.body.length);
     } catch (error) {
       L('INLINE-ERR', s.index, describeError(error).slice(0, 200));
+    }
+  }
+
+  for (let seen = 0; _pendingScripts.length > 0 && seen < 8; seen += 1) {
+    const el = _pendingScripts.shift();
+    let scriptUrl;
+    try { scriptUrl = new URL(el.src, base.origin).href; } catch { continue; }
+    if (!scriptUrl.startsWith(base.origin) || scriptUrl.includes('disable-devtool') || scriptUrl.includes('sand.js')) {
+      try { el.onload?.(); } catch {}
+      continue;
+    }
+    try {
+      const sRes = await routedFetch(scriptUrl, { headers: { 'User-Agent': UA, 'Referer': finalUrl } });
+      const sJs = await sRes.text();
+      new vm.Script(sJs, { filename: scriptUrl }).runInContext(sandbox, { timeout: 10000 });
+      L('RAN dynamic', scriptUrl, sJs.length);
+      try { el.onload?.(); } catch {}
+    } catch (error) {
+      L('DYN-ERR', scriptUrl, describeError(error).slice(0, 200));
+      try { el.onerror?.(error); } catch {}
     }
   }
 
