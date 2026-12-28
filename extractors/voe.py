@@ -47,12 +47,14 @@ class VoeExtractor(BaseExtractor):
                     status = int(getattr(c_resp, "status_code", 0) or 0)
                     if 200 <= status < 300 and (c_resp.text or ""):
                         return c_resp.text, str(getattr(c_resp, "url", url) or url)
-                    raise ExtractorError(f"VOE: fallback HTTP {status} for {getattr(c_resp, 'url', url)}")
+                    raise ExtractorError(
+                        f"{base_err}; curl fallback HTTP {status} for {getattr(c_resp, 'url', url)}"
+                    ) from base_err
             except ExtractorError:
                 raise
             except Exception as curl_err:
                 logger.debug("VOE: curl_cffi fallback failed for %s: %s", url, curl_err)
-                raise ExtractorError(f"VOE: fetch failed ({curl_err}) [url={url}]") from curl_err
+                raise ExtractorError(f"{base_err}; curl fallback failed ({curl_err})") from base_err
 
     async def _fetch_external_scripts(self, url: str, text: str) -> list[str]:
         """Fetch all external JS files linked in the page and return their content."""

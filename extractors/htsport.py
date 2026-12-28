@@ -67,7 +67,7 @@ class HTSportExtractor(BaseExtractor):
         return u
 
     async def _fetch_html_curl(self, url: str, headers: dict) -> Optional[str]:
-        """Fallback to curl_cffi on the resolved route when aiohttp times out."""
+        """Fallback to curl_cffi on the resolved route when aiohttp fails or gets blocked."""
         try:
             proxy = await self._resolve_proxy(url)
         except Exception:
@@ -89,7 +89,7 @@ class HTSportExtractor(BaseExtractor):
             )
             status = int(getattr(c_resp, "status_code", 0) or 0)
             if status != 200:
-                raise ExtractorError(f"HTSport page {url} returned HTTP {status}")
+                raise ExtractorError(f"HTTP {status}")
             return c_resp.text
 
     async def _extract_impl(self, url: str, **kwargs) -> Dict[str, Any]:
@@ -99,25 +99,27 @@ class HTSportExtractor(BaseExtractor):
         headers = dict(self.base_headers)
         logger.debug("HTSport: fetching page %s", page_url)
 
+        primary_err = None
+        html = None
         try:
             async with session.get(page_url, headers=headers, timeout=20) as resp:
-                if resp.status != 200:
-                    raise ExtractorError(f"HTSport page {page_url} returned HTTP {resp.status}")
-                html = await resp.text()
+                if resp.status == 200:
+                    html = await resp.text()
+                else:
+                    primary_err = f"HTTP {resp.status}"
         except Exception as e:
-            if isinstance(e, ExtractorError):
-                raise
+            primary_err = f"{type(e).__name__}: {e}"
+
+        if html is None:
             try:
                 html = await self._fetch_html_curl(page_url, headers)
-            except ExtractorError:
-                raise
             except Exception as curl_err:
                 raise ExtractorError(
-                    f"HTSport page fetch failed ({type(e).__name__}): {e}; curl fallback failed ({curl_err}) [url={page_url}]"
-                )
+                    f"HTSport page fetch failed ({primary_err}); curl fallback failed ({curl_err}) [url={page_url}]"
+                ) from curl_err
             if html is None:
                 raise ExtractorError(
-                    f"HTSport page fetch failed ({type(e).__name__}): {e} [url={page_url}]"
+                    f"HTSport page fetch failed ({primary_err}) [url={page_url}]"
                 )
 
         # Cerca iframes nella pagina
