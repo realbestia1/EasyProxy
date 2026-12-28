@@ -21,6 +21,7 @@ from aiohttp_socks import (
     ProxyConnectionError as AioProxyConnectionError,
     ProxyTimeoutError as AioProxyTimeoutError,
 )
+from python_socks.async_.asyncio.v2._stream import AsyncioSocketStream
 from python_socks import (
     ProxyError as PyProxyError,
     ProxyConnectionError as PyProxyConnectionError,
@@ -648,6 +649,15 @@ def get_proxy_for_url(
     SELECTED_PROXY_CONTEXT.set(fallback)
     STRICT_PROXY_CONTEXT.set(getattr(ordered, "strict", False))
     return fallback
+
+
+async def _abort_socks_stream(self) -> None:
+    """Close without wait_closed(): after a cancelled TLS handshake it never returns."""
+    self._writer.close()
+    self._writer.transport.abort()
+
+
+AsyncioSocketStream.close = _abort_socks_stream
 
 
 def get_connector_for_proxy(proxy_url: str, **kwargs):

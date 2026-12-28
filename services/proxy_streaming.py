@@ -109,8 +109,19 @@ class HLSProxyStreamingMixin:
 
     @staticmethod
     def _client_gone(request) -> bool:
-        transport = getattr(request, "transport", None)
-        return transport is not None and transport.is_closing()
+        # aiohttp clears the transport once the connection is lost.
+        transport = request.transport
+        return transport is None or transport.is_closing()
+
+    @classmethod
+    async def _read_body(cls, request, resp) -> bytes:
+        """Buffer an upstream body, giving up as soon as the client leaves."""
+        body = bytearray()
+        async for chunk in resp.content.iter_any():
+            if cls._client_gone(request):
+                raise _ClientDisconnected()
+            body += chunk
+        return bytes(body)
 
     @staticmethod
     async def _write_with_backpressure(response, chunk, max_backlog=131072):
@@ -1617,7 +1628,8 @@ class HLSProxyStreamingMixin:
                         request_target,
                         headers=headers,
                         ssl=not disable_ssl,
-                        timeout=segment_timeout if is_hls_segment_request else None,
+                        # An explicit None would drop the session's 30s limits.
+                        timeout=segment_timeout if is_hls_segment_request else session.timeout,
                     )
 
             async def retry_with_different_proxy():
@@ -1980,6 +1992,13 @@ class HLSProxyStreamingMixin:
 
                 is_direct_media_stream = (
                     "video/" in content_type
+                    # Internet radio never ends: buffering it grows forever.
+                    or (
+                        not is_hls_segment_request
+                        and content_type.startswith("audio/")
+                        and "mpegurl" not in content_type
+                        and ".m3u8" not in stream_url.lower()
+                    )
                     or stream_url.lower().endswith((".mp4", ".mkv", ".avi", ".mov", ".mts", ".ts", ".m2ts"))
                 )
 
@@ -2111,7 +2130,9 @@ class HLSProxyStreamingMixin:
                 response_source_headers = resp.headers
                 response_status = resp.status
                 try:
-                    content_bytes = await resp.read()
+                    content_bytes = await self._read_body(request, resp)
+                except _ClientDisconnected:
+                    return web.Response(status=499, text="Client disconnected")
                 except (ClientPayloadError, ConnectionResetError, OSError) as e:
                     retry_result = await retry_same_segment_after_payload_error(e)
                     if not retry_result:
