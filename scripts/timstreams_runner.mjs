@@ -68,6 +68,7 @@ const routedFetch = (url, opts = {}) => proxyDispatcher
 let hlsUrl = null;       // Hls.loadSource() target: the URL the player really plays
 let fallbackUrl = null;  // any other .m3u8 seen in fetch/src
 let finalUrl = INPUT;    // page URL after redirects (Referer for the CDN)
+let lastDiag = '';       // non-200 status or script error if no m3u8 is captured
 
 const playerHeaders = () => ({ 'User-Agent': UA, 'Referer': finalUrl, 'Origin': ORIGIN });
 
@@ -85,7 +86,9 @@ async function realFetch(url, opts = {}) {
     L('FETCH', full.slice(0, 160));
   }
   const headers = { 'User-Agent': UA, ...(opts.headers || {}) };
-  return routedFetch(full, { ...opts, headers, redirect: 'follow' });
+  const resp = await routedFetch(full, { ...opts, headers, redirect: 'follow' });
+  if (!resp.ok && !lastDiag) lastDiag = `${new URL(full).hostname} HTTP ${resp.status}`;
+  return resp;
 }
 
 // ---------------------------------------------------------------------------
@@ -331,12 +334,11 @@ let finished = false;
 function emit(payload, code) {
   if (finished) return;
   finished = true;
-  process.stdout.write(JSON.stringify(payload));
-  process.exit(code);
+  process.stdout.write(`${JSON.stringify(payload)}\n`, () => process.exit(code));
 }
 
 async function verifyAndFinish(url) {
-  if (!url) return emit({ error: 'no m3u8' }, 1);
+  if (!url) return emit({ error: lastDiag ? `no m3u8 (${lastDiag})` : 'no m3u8' }, 1);
   // The token is bound to this process' IP/session, so the manifest is verified
   // here (same headers the player uses) before anything else touches it.
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -380,7 +382,7 @@ async function verifyAndFinish(url) {
   let pageRes;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      pageRes = await routedFetch(INPUT, { headers: { 'User-Agent': UA, redirect: 'follow' } });
+      pageRes = await routedFetch(INPUT, { headers: { 'User-Agent': UA, 'Referer': 'https://tim-streams.com/' }, redirect: 'follow' });
       break;
     } catch (error) {
       L('PAGE-ERR', attempt, describeError(error));
@@ -397,6 +399,10 @@ async function verifyAndFinish(url) {
   urls.href = finalUrl; urls.pathname = base.pathname; urls.search = base.search;
   urls.origin = base.origin; urls.host = base.host; urls.hostname = base.hostname;
   L('PAGE', pageRes.status, finalUrl, 'len', html.length);
+  if (!pageRes.ok) {
+    emit({ error: `page HTTP ${pageRes.status} for ${base.host}${base.pathname}` }, 1);
+    return;
+  }
 
   for (const mm of html.matchAll(/<meta\s+name=["']([^"']+)["']\s+content=["']([^"']+)["']/gi)) {
     const mel = stubEl('meta');
@@ -419,7 +425,9 @@ async function verifyAndFinish(url) {
       new vm.Script(s.body, { filename: `inline-${s.index}.js` }).runInContext(sandbox, { timeout: 8000 });
       L('RAN inline', s.index, s.body.length);
     } catch (error) {
-      L('INLINE-ERR', s.index, describeError(error).slice(0, 200));
+      const msg = describeError(error).slice(0, 120);
+      if (!lastDiag) lastDiag = `inline-${s.index}: ${msg}`;
+      L('INLINE-ERR', s.index, msg);
     }
   }
 
@@ -433,12 +441,15 @@ async function verifyAndFinish(url) {
     }
     try {
       const sRes = await routedFetch(scriptUrl, { headers: { 'User-Agent': UA, 'Referer': finalUrl } });
+      if (!sRes.ok) throw new Error(`HTTP ${sRes.status}`);
       const sJs = await sRes.text();
       new vm.Script(sJs, { filename: scriptUrl }).runInContext(sandbox, { timeout: 10000 });
       L('RAN dynamic', scriptUrl, sJs.length);
       try { el.onload?.(); } catch {}
     } catch (error) {
-      L('DYN-ERR', scriptUrl, describeError(error).slice(0, 200));
+      const msg = describeError(error).slice(0, 120);
+      if (!lastDiag) lastDiag = `bundle: ${msg}`;
+      L('DYN-ERR', scriptUrl, msg);
       try { el.onerror?.(error); } catch {}
     }
   }

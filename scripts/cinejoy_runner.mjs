@@ -427,16 +427,18 @@ async function resolve() {
   throw lastError || new Error("All Cinejoy servers failed to return a valid stream");
 }
 
+let outPayload = null;
 try {
-  const result = await resolve();
-  console.log(JSON.stringify(result));
+  outPayload = await resolve();
 } catch (err) {
   if (debug && err?.stack) console.error(err.stack);
-  console.log(JSON.stringify({ error: describeError(err) }));
+  outPayload = { error: describeError(err) };
   process.exitCode = 1;
 } finally {
   if (proxyDispatcher) {
     try { await proxyDispatcher.close(); } catch {}
   }
 }
+// Wait for pipe drain so large subtitle payloads are not truncated on exit.
+await new Promise((done) => process.stdout.write(`${JSON.stringify(outPayload)}\n`, done));
 process.exit(process.exitCode || 0);

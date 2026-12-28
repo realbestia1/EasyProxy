@@ -29,7 +29,7 @@ const API_DOMAINS = ['ppv.tj', 'ppvs.pk', 'ppv.rw', 'ppv.ms', 'ppv.bi', 'ppv.ug'
 
 // ntv.cx (same provider) already hands out the final embed URL, so its API
 // response can be passed straight in and the ppv API lookup is skipped.
-const EMBED_HOST = 'taifood-blog.asia';
+const EMBED_HOST = 'streamer.st';
 
 const WASM_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ppv');
 const WASM_JS = pathToFileURL(path.join(WASM_DIR, 'gasm.js')).href;
@@ -127,7 +127,7 @@ function embedFromInput(eventUrl) {
   }
   try {
     const u = new URL(raw);
-    if (u.hostname.endsWith(EMBED_HOST) && u.pathname.startsWith('/embed/')) return embedFromSource(raw);
+    if (u.pathname.startsWith('/embed/')) return embedFromSource(raw);
   } catch {
     // not an embed url - fall back to the ppv API below
   }
@@ -359,8 +359,7 @@ let finished = false;
 function finish(payload, code) {
   if (finished) return;
   finished = true;
-  process.stdout.write(JSON.stringify(payload));
-  process.exit(code);
+  process.stdout.write(`${JSON.stringify(payload)}\n`, () => process.exit(code));
 }
 const fail = (error) => finish({ error: describeError(error) }, 1);
 
