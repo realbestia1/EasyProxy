@@ -490,6 +490,10 @@ class VixSrcExtractor:
                         return True, proxy, _CurlResponse(content, resp.status_code, url), None, resp.status_code, False
                 else:
                     is_challenge = self._is_cloudflare_challenge(content, resp.status_code)
+                if resp.status_code == 403 and self._is_embed_client_rejected(content):
+                    # Embed client rejects curl_cffi (no Cloudflare challenge):
+                    # skip Trawl and let the caller retry with plain aiohttp.
+                    return False, proxy, None, None, "client_rejected", False
                 if resp.status_code == 403 and self._is_access_blocked_page(content):
                     # Cloudflare banned this IP: there is no challenge to solve.
                     return False, proxy, None, None, "blocked", False
@@ -506,6 +510,7 @@ class VixSrcExtractor:
         challenge_proxy = None
         challenge_detected = False
         ip_blocked = False
+        client_rejected = False
         for imp in impersonations:
             if asyncio.current_task().cancelled():
                 logger.info("Extraction cancelled, skipping remaining impersonations for %s", url)
@@ -531,6 +536,8 @@ class VixSrcExtractor:
                     last_status = status
                 elif status == "blocked":
                     ip_blocked = True
+                elif status == "client_rejected":
+                    client_rejected = True
                 if exc:
                     last_error = exc
 
@@ -567,6 +574,10 @@ class VixSrcExtractor:
         if ip_blocked:
             raise CloudflareChallengeError(
                 f"VixSrc blocks this IP (403): use another proxy or Tor exit for {url}"
+            )
+        if client_rejected and not challenge_detected and last_status is None:
+            raise ExtractorError(
+                f"VixSrc embed client rejected request (403): {url}"
             )
         if last_error:
             raise ExtractorError(f"curl_cffi request failed for {url}: {last_error}")
@@ -769,6 +780,26 @@ class VixSrcExtractor:
 
 
 
+    async def _fetch_embed_page(
+        self,
+        url: str,
+        headers: dict | None = None,
+        forced_proxy: str | None = None,
+    ):
+        """Fetch a VixSrc page with plain aiohttp first, curl_cffi only as fallback."""
+        try:
+            return await self._make_robust_request(url, headers=headers, forced_proxy=forced_proxy)
+        except CloudflareChallengeError:
+            raise
+        except Exception as robust_err:
+            logger.warning("aiohttp failed for %s, trying curl_cffi: %s", url, robust_err)
+            try:
+                return await self._make_curl_request(url, headers=headers, forced_proxy=forced_proxy)
+            except CloudflareChallengeError:
+                raise
+            except Exception as curl_err:
+                raise ExtractorError(f"VixSrc embed fetch failed: {curl_err}") from curl_err
+
     @staticmethod
     def _is_access_blocked_page(html: str) -> bool:
         low_html = (html or "").lower()
@@ -780,6 +811,17 @@ class VixSrcExtractor:
                 "error 1020",
                 "access denied",
                 "request blocked",
+            )
+        )
+
+    @staticmethod
+    def _is_embed_client_rejected(html: str) -> bool:
+        low_html = (html or "").lower()
+        return any(
+            marker in low_html
+            for marker in (
+                "per ricevere accesso agli embed",
+                "contattare @vixsrc_bot",
             )
         )
 
@@ -862,23 +904,33 @@ class VixSrcExtractor:
             **self._default_headers(),
         }
         try:
-            logger.info("Trying VixSrc API via curl_cffi proxy rotation: %s", api_url)
-            response = await self._make_curl_request(api_url, headers=api_headers, forced_proxy=forced_proxy)
+            logger.info("Trying VixSrc API via aiohttp: %s", api_url)
+            response = await self._make_robust_request(
+                api_url,
+                headers=api_headers,
+                forced_proxy=forced_proxy,
+            )
         except CloudflareChallengeError:
             raise
-        except Exception as curl_err:
+        except Exception as robust_err:
             # 404 means content not found — Trawl won't help, skip cascading fallbacks
-            if "404" in str(curl_err):
+            if "404" in str(robust_err):
                 raise ExtractorError(f"VixSrc API endpoint not found (404): {api_url}")
-            if self._is_timeout_like(curl_err):
-                raise ExtractorError(f"VixSrc API request timed out via the selected route: {api_url}") from curl_err
-            logger.warning("curl_cffi failed for API, trying robust: %s", curl_err)
+            if self._is_timeout_like(robust_err):
+                raise ExtractorError(f"VixSrc API request timed out via the selected route: {api_url}") from robust_err
+            logger.warning("aiohttp failed for API, trying curl_cffi: %s", robust_err)
             try:
-                response = await self._make_robust_request(api_url, headers=api_headers, forced_proxy=None)
-            except Exception as robust_err:
-                if "404" in str(robust_err):
+                response = await self._make_curl_request(
+                    api_url,
+                    headers=api_headers,
+                    forced_proxy=forced_proxy,
+                )
+            except CloudflareChallengeError:
+                raise
+            except Exception as curl_err:
+                if "404" in str(curl_err):
                     raise ExtractorError(f"VixSrc content not found (404): {api_url}")
-                raise ExtractorError(f"VixSrc API fetch failed: {robust_err}") from robust_err
+                raise ExtractorError(f"VixSrc API fetch failed: {curl_err}") from curl_err
 
         try:
             logger.debug("VixSrc API raw response (first 500): %s", response.text[:500])
@@ -1118,17 +1170,11 @@ class VixSrcExtractor:
 
             if "/embed/" in parsed_url.path:
                 vix_url = url
-                try:
-                    response = await self._make_curl_request(
-                        vix_url,
-                        headers=self._fresh_headers(referer=self._normalize_base_site(vix_url) + "/"),
-                        forced_proxy=forced_proxy,
-                    )
-                except CloudflareChallengeError:
-                    raise
-                except Exception as curl_err:
-                    logger.warning("curl_cffi failed for embed %s: %s", vix_url, curl_err)
-                    raise ExtractorError(f"VixSrc embed fetch failed: {curl_err}") from curl_err
+                response = await self._fetch_embed_page(
+                    vix_url,
+                    headers=self._fresh_headers(referer=self._normalize_base_site(vix_url) + "/"),
+                    forced_proxy=forced_proxy,
+                )
             elif "iframe" in url:
                 site_url = url.split("/iframe")[0]
                 version = await self.version(site_url, forced_proxy=None)
@@ -1156,24 +1202,25 @@ class VixSrcExtractor:
             elif "/movie/" in parsed_url.path or "/tv/" in parsed_url.path:
                 embed_url = await self._resolve_embed_url_from_api(url, forced_proxy=forced_proxy)
                 if embed_url:
+                    embed_proxy = forced_proxy or self.last_used_proxy
+                    embed_headers = self._fresh_headers(referer=url)
                     try:
-                        embed_proxy = forced_proxy or self.last_used_proxy
-                        response = await self._make_curl_request(
+                        response = await self._make_robust_request(
                             embed_url,
-                            headers=self._fresh_headers(referer=url),
+                            headers=embed_headers,
                             forced_proxy=embed_proxy,
                         )
                     except CloudflareChallengeError:
                         raise
-                    except Exception as curl_err:
-                        error_text = str(curl_err).lower()
-                        if self._is_timeout_like(curl_err):
+                    except Exception as robust_err:
+                        error_text = str(robust_err).lower()
+                        if self._is_timeout_like(robust_err):
                             # Do not send the same short-lived embed URL through
-                            # the aiohttp fallback after a WARP timeout. That
-                            # only adds latency and commonly turns into 410.
+                            # the curl_cffi fallback after a timeout. That only
+                            # adds latency and commonly turns into 410.
                             raise ExtractorError(
                                 f"VixSrc embed request timed out via {embed_proxy or 'direct'}: {embed_url}"
-                            ) from curl_err
+                            ) from robust_err
                         if "410" in error_text or "gone" in error_text:
                             refreshed_embed_url = await self._resolve_embed_url_from_api(
                                 url,
@@ -1182,7 +1229,7 @@ class VixSrcExtractor:
                             if refreshed_embed_url and refreshed_embed_url != embed_url:
                                 logger.info("VixSrc embed token expired during fetch; retrying with a fresh API URL")
                                 embed_url = refreshed_embed_url
-                                response = await self._make_curl_request(
+                                response = await self._fetch_embed_page(
                                     embed_url,
                                     headers=self._fresh_headers(referer=url),
                                     forced_proxy=forced_proxy or self.last_used_proxy,
@@ -1190,28 +1237,21 @@ class VixSrcExtractor:
                             else:
                                 raise ExtractorError(
                                     f"VixSrc embed token expired and could not be refreshed: {embed_url}"
-                                ) from curl_err
+                                ) from robust_err
                         else:
-                            logger.warning("curl_cffi failed for embed %s, trying robust: %s", embed_url, curl_err)
+                            logger.warning("aiohttp failed for embed %s, trying curl_cffi: %s", embed_url, robust_err)
                             try:
-                                response = await self._make_robust_request(
+                                response = await self._make_curl_request(
                                     embed_url,
-                                    headers=self._fresh_headers(referer=url),
+                                    headers=embed_headers,
                                     forced_proxy=embed_proxy,
                                 )
-                            except Exception as robust_err:
-                                raise ExtractorError(f"VixSrc embed fetch failed: {robust_err}") from robust_err
+                            except CloudflareChallengeError:
+                                raise
+                            except Exception as curl_err:
+                                raise ExtractorError(f"VixSrc embed fetch failed: {curl_err}") from curl_err
                 else:
-                    try:
-                        response = await self._make_curl_request(url, forced_proxy=forced_proxy)
-                    except CloudflareChallengeError:
-                        raise
-                    except Exception as curl_err:
-                        logger.warning("curl_cffi failed for %s, trying robust: %s", url, curl_err)
-                        try:
-                            response = await self._make_robust_request(url, forced_proxy=None)
-                        except Exception as robust_err:
-                            raise ExtractorError(f"VixSrc URL fetch failed: {robust_err}") from robust_err
+                    response = await self._fetch_embed_page(url, forced_proxy=forced_proxy)
             else:
                 raise ExtractorError(f"Unsupported VixSrc URL type: {parsed_url.path}")
 
