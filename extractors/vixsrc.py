@@ -490,6 +490,9 @@ class VixSrcExtractor:
                         return True, proxy, _CurlResponse(content, resp.status_code, url), None, resp.status_code, False
                 else:
                     is_challenge = self._is_cloudflare_challenge(content, resp.status_code)
+                if resp.status_code == 403 and self._is_access_blocked_page(content):
+                    # Cloudflare banned this IP: there is no challenge to solve.
+                    return False, proxy, None, None, "blocked", False
                 if resp.status_code == 403 and not is_challenge:
                     self._invalidate_cached_solver_state(url)
                 if proxy_value and resp.status_code not in (403, 404, 503) and not is_challenge:
@@ -502,6 +505,7 @@ class VixSrcExtractor:
 
         challenge_proxy = None
         challenge_detected = False
+        ip_blocked = False
         for imp in impersonations:
             if asyncio.current_task().cancelled():
                 logger.info("Extraction cancelled, skipping remaining impersonations for %s", url)
@@ -525,6 +529,8 @@ class VixSrcExtractor:
                         challenge_proxy = proxy_value
                 if isinstance(status, int):
                     last_status = status
+                elif status == "blocked":
+                    ip_blocked = True
                 if exc:
                     last_error = exc
 
@@ -558,6 +564,10 @@ class VixSrcExtractor:
                     f"Cloudflare challenge solve failed for {url}: {solver_exc}"
                 ) from solver_exc
 
+        if ip_blocked:
+            raise CloudflareChallengeError(
+                f"VixSrc blocks this IP (403): use another proxy or Tor exit for {url}"
+            )
         if last_error:
             raise ExtractorError(f"curl_cffi request failed for {url}: {last_error}")
         if last_status is not None:
