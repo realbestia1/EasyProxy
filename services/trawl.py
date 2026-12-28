@@ -27,7 +27,7 @@ from urllib.parse import urlparse, urlsplit
 
 import aiohttp
 import psutil
-from services import ram
+from services import ram, trawl_install
 
 
 logger = logging.getLogger(__name__)
@@ -275,7 +275,7 @@ class TrawlManager:
                 bun = "/usr/local/bin/bun"
             if bun:
                 return [bun, script]
-        return None
+        return trawl_install.command()
 
     @staticmethod
     def _working_dir(command: list[str]) -> str:
@@ -357,15 +357,14 @@ class TrawlManager:
 
         command = self._command()
         if not command:
-            raise TrawlError(
-                "Trawl non installato: avvia Trawl su http://127.0.0.1:8191 "
-                "oppure configura TRAWL_URL o TRAWL_COMMAND"
-            )
+            raise TrawlError(trawl_install.status())
+        native = command == trawl_install.command()
 
         parsed_api = urlparse(self.base_url)
         api_port = parsed_api.port or 8191
         max_timeout = self._int_env("TRAWL_MAX_TIMEOUT_MS", 60000)
-        pool_cap = self._int_env("TRAWL_BROWSER_POOL_MAX", 8)
+        # Home PCs: a full pool waking at once starves the first request.
+        pool_cap = self._int_env("TRAWL_BROWSER_POOL_MAX", 2 if native else 8)
         raw_pool_size = os.getenv("TRAWL_BROWSER_POOL_SIZE", "").strip()
         pool_size = 0
         if raw_pool_size and raw_pool_size.lower() != "auto":
@@ -414,7 +413,6 @@ class TrawlManager:
                 "BUN_DISABLE_SOURCEMAPS": "1",
                 "BUN_HTTP_KEEPALIVE": "0",
                 "BUN_AGENT_DISABLE": "1",
-                "BUN_INSPECT": "0",
                 "BUN_LOCKFILE_MIGRATION": "false",
                 "MIMALLOC_PURGE_DELAY": "0",
             }
@@ -442,7 +440,7 @@ class TrawlManager:
                 *command[1:],
                 cwd=self._working_dir(command),
                 env=env,
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.PIPE if native else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 start_new_session=os.name != "nt",

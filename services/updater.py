@@ -178,6 +178,8 @@ set "DIR=%~dp0"
 set "ZIP=%~dp0temp_update.zip"
 
 taskkill /f /im EasyProxy.exe >nul 2>&1
+taskkill /f /im trawl-server.exe >nul 2>&1
+taskkill /f /im trawl-engine.exe >nul 2>&1
 taskkill /f /im tor.exe >nul 2>&1
 taskkill /f /im torclient.exe >nul 2>&1
 taskkill /f /im wireproxy.exe >nul 2>&1

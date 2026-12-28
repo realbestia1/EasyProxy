@@ -1,6 +1,6 @@
 """Build and package EasyProxy standalone Windows distribution."""
-# Cloudflare/Turnstile solving is provided separately by Trawl (TRAWL_URL,
-# default http://127.0.0.1:8191); this bundle ships no solver.
+# The Cloudflare/Turnstile solver (Trawl) is not in the zip: its browser alone is
+# ~1.3 GB, so services/trawl_install.py fetches it on first start.
 import hashlib
 import os
 import shutil

@@ -98,7 +98,8 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
         ffmpeg tor tor-geoipdb fonts-liberation fonts-dejavu \
         libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 \
         libxdamage1 libxfixes3 libxrandr2 libgbm1 "$ASOUND_PACKAGE" libpango-1.0-0 libcairo2 \
-        libatspi2.0-0 libxshmfence1 libglu1-mesa libx11-xcb1 libxcb-dri3-0 libxss1 libxtst6 libxslt1.1
+        libatspi2.0-0 libxshmfence1 libglu1-mesa libx11-xcb1 libxcb-dri3-0 libxss1 libxtst6 libxslt1.1 \
+        libgtk-3-0 libdbus-glib-1-2 libatomic1
 
     ARCH="$(dpkg --print-architecture)"
     case "$ARCH" in
@@ -220,6 +221,14 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
         echo "[WARN] Node < 20 detected; skipping happy-dom@20.10.6."
     fi
 
+    if [ -n "$NODE_ARCH" ]; then
+        echo "[INFO] Installing Trawl (Cloudflare/Turnstile solver, about 1.5 GB to download)..."
+        "$VENV_PYTHON" -m services.trawl_install \
+            || echo "[WARN] Trawl install failed: run easyproxy-update to retry. Cloudflare-protected sites stay unavailable."
+    else
+        echo "[WARN] Trawl has no ${ARCH} build: set TRAWL_URL in .env to use an external instance."
+    fi
+
     if [ ! -f "$EP_DIR/.env" ]; then
         {
             echo "PORT=7860"
@@ -276,6 +285,11 @@ echo "[$(date '+%Y-%m-%d %H:%M:%S')] EasyProxy bootstrap"
 echo "=================================================="
 
 export ENABLE_WARP="${ENABLE_WARP:-false}"
+# Phones: one browser at a time.
+export TRAWL_BROWSER_POOL_SIZE="${TRAWL_BROWSER_POOL_SIZE:-1}"
+# Firefox's own sandbox cannot work under proot: pages would hang forever.
+export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1
+export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_UTILITY_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1
 
 if [ ! -d "$EP_DIR" ]; then
     echo "[FATAL] $EP_DIR not found inside Ubuntu."
@@ -486,6 +500,7 @@ fi
 
 # Compatibility cleanup for processes started by older EasyProxy launchers.
 pkill -TERM -f 'python3.*(app|easyproxy_start)' 2>/dev/null || true
+pkill -TERM -f '/data/trawl/engine-' 2>/dev/null || true
 pkill -TERM -x wireproxy 2>/dev/null || true
 pkill -TERM -x tor 2>/dev/null || true
 GUEST_STOP
@@ -628,6 +643,7 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'FINAL_VERIFY'
     if [ "$REQ_64" -eq 1 ]; then
         verify_file "happy-dom" "/root/EasyProxy/node_modules/happy-dom/package.json" 1
         verify_file "undici" "/root/EasyProxy/node_modules/undici/package.json" 1
+        verify_file "Trawl" "$(ls /data/trawl/ready-* 2>/dev/null || echo /data/trawl/ready)" 0
     fi
 
     if [ "$failures" -ne 0 ]; then

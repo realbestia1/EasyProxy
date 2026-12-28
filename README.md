@@ -23,13 +23,13 @@ A powerful, lightweight proxy server designed to handle HLS, M3U8, and DASH (MPD
 ## 🚀 Quick Start
 
 ### 🪟 Windows (Standalone Executable - Recommended on Windows)
-On Windows **no Python or Docker is needed**; Cloudflare/Turnstile solving requires a local Trawl server (default `http://127.0.0.1:8191`) or `TRAWL_URL`:
+On Windows **nothing needs to be installed** (no Python, no Docker, no external tools):
 1. Download **`EasyProxy-windows-amd64.zip`** from the [Releases](https://github.com/realbestia1/EasyProxy/releases/latest) section.
 2. Extract the ZIP into a folder of your choice.
 3. Launch **`EasyProxy.exe`**.
 4. Open the dashboard in your browser at **`http://localhost:7860`**.
 
-> Bundled components: Wireproxy (WARP/WireGuard) and Tor (Snowflake) are included with the Windows executable. Trawl is bundled in the Docker image; on Windows, use a local/remote Trawl instance via `TRAWL_URL` (default `http://127.0.0.1:8191`).
+> Wireproxy (WARP/WireGuard) and Tor (Snowflake) are bundled. Trawl, the Cloudflare/Turnstile solver, is downloaded automatically on the first start (about 1.5 GB, once) into `data/trawl` and kept across updates; EasyProxy is usable meanwhile. Set `TRAWL_AUTO_INSTALL=0` to skip it.
 >
 > 🔄 **Built-in auto-update**: `EasyProxy.exe` updates itself with one click from the Web control panel (`/admin`) as soon as a new version is released on GitHub, or from a terminal with `EasyProxy.exe --update`.
 
@@ -47,7 +47,7 @@ EasyProxy plus solvers is fully supported on Android via Termux + Ubuntu proot.
 
 The setup supports proot-distro 5 and earlier releases, and installs Python dependencies in an isolated virtual environment at `/root/EasyProxy/.venv`.
 
-For Termux, full functionality (FFmpeg, Tor, and Node 26 runners) requires a **64-bit (`arm64` / `amd64`)** device:
+For Termux, full functionality (Trawl, FFmpeg, Tor, and Node 26 runners) requires a **64-bit (`arm64` / `amd64`)** device:
 - **32-bit ARM (`armhf` / `armv7`)**: base mode only (HTTP proxy, FFmpeg, Tor, and WARP/WireGuard). Node 26 (`happy-dom`) is unavailable; browser solving uses an external Trawl instance via `TRAWL_URL` in `.env`.
 - **32-bit x86 (`i386` / `i686`)**: unsupported (`proot-distro` Ubuntu has no `386` image).
 
@@ -89,7 +89,7 @@ easyproxy-update
 
 | Method | Description |
 | :--- | :--- |
-| **Windows Standalone** | Portable, self-contained executable (`EasyProxy.exe`) with Tor and WARP bundled; Cloudflare/Turnstile solving requires a local Trawl server (default `http://127.0.0.1:8191`) or `TRAWL_URL`. |
+| **Windows Standalone** | Portable, self-contained executable (`EasyProxy.exe`) with Tor and WARP bundled and Trawl installed on first start. No prerequisites. |
 | **Docker** | Standard `docker build .` uses the single `Dockerfile` with solvers included. |
 | **Docker Compose** | Run the complete stack (Proxy + Solvers) with `docker-compose up -d`. |
 | **HuggingFace** | Use `Dockerfile-hf` for seamless deployment on HF Spaces. |
@@ -152,13 +152,13 @@ Pasted profiles are auto-sanitized before the interface is created:
 ### 🧩 Trawl
 The Docker image bundles Trawl (Bun + Camoufox Firefox) and starts it on-demand when a Cloudflare/Turnstile gate is detected or Streamcorner needs a browser session. Once started it stays running until EasyProxy shuts down:
 * **On-Demand Persistent Process:** Launched on the first request that needs it and kept running until EasyProxy shuts down.
-* **Automatic Browser Pool:** Browsers stay cold/sleeping until requests wake them on demand (cold boot). Pool size is computed from effective/cgroup RAM (~512 MiB reserved for OS/app plus 768 MiB per browser, minimum `1`, capped by `TRAWL_BROWSER_POOL_MAX`, default `8`); set `TRAWL_BROWSER_POOL_SIZE` to a positive integer (or `auto`) to force a value. Idle browsers retire after `TRAWL_BROWSER_IDLE_TIMEOUT_MS` (default `30000`, `0` disables retirement). Named sessions queue up to `TRAWL_BROWSER_SESSION_MAX_ENTRIES` (default `max(16, pool)`).
+* **Automatic Browser Pool:** Browsers stay cold/sleeping until requests wake them on demand (cold boot). Pool size is computed from effective/cgroup RAM (~512 MiB reserved for OS/app plus 768 MiB per browser, minimum `1`, capped by `TRAWL_BROWSER_POOL_MAX`, default `8` in Docker and `2` in native installs); set `TRAWL_BROWSER_POOL_SIZE` to a positive integer (or `auto`) to force a value. Idle browsers retire after `TRAWL_BROWSER_IDLE_TIMEOUT_MS` (default `30000`, `0` disables retirement). Named sessions queue up to `TRAWL_BROWSER_SESSION_MAX_ENTRIES` (default `max(16, pool)`).
 * **Route Integration:** Inherits the currently selected proxy or WARP route.
 * **Session Handover:** Automatically captures and applies the resulting cookies and User-Agent.
 * **Turnstile-Gated Players & Streamcorner:** DLStreams premium/player gates, Sportsonline gated streams and Streamcorner's worker-gated embed are solved with Trawl.
 * **Fail-Closed Security:** If WARP is active and the solver route is unavailable, requests fail closed rather than falling back to a direct connection.
 
-Outside Docker (Windows/Termux), point `TRAWL_URL` to a running Trawl instance (default `http://127.0.0.1:8191`); EasyProxy will not spawn or manage the local process in that mode.
+Outside Docker, Trawl is installed natively in `<config dir>/trawl`: automatically by `EasyProxy.exe` on Windows x64 and by the setup/update script on 64-bit Termux (about 1.5 GB to download, about 5 GB free required). From a source checkout on Linux run `python -m services.trawl_install`. Set `TRAWL_URL` to use an external instance instead; EasyProxy will not spawn or manage the local process in that mode.
 
 ---
 

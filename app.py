@@ -179,6 +179,9 @@ def create_app():
             asyncio.create_task(tor_proxy.keepalive_loop()),
             asyncio.create_task(cloudflared_tunnel.keepalive_loop()),
         ]
+        from services import trawl_install
+        if trawl_install.auto_install_enabled():
+            app['_startup_tasks'].append(asyncio.create_task(trawl_install.install()))
         recording_manager.start_cleanup_loop()
     app.on_startup.append(on_startup)
 
