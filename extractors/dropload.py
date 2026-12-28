@@ -4,7 +4,7 @@ from urllib.parse import urljoin, urlparse
 
 from config import get_solver_proxy_url, is_direct_connection_allowed
 from extractors.base import BaseExtractor, ExtractorError
-from services.flaresolverr import FlareSolverrError, solve_cloudflare
+from services.trawl import TrawlError, solve_cloudflare
 from utils.packed import eval_solver
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ _MEDIA_PATTERNS = [
 class DroploadExtractor(BaseExtractor):
     """Dropload URL extractor.
 
-    The embed page can sit behind a Cloudflare Turnstile gate. FlareSolverr
+    The embed page can sit behind a Cloudflare Turnstile gate. Trawl
     clicks the widget; the page callback then submits ``op=embed`` and the
     browser player immediately consumes the stream token in the returned
     page.  Re-submitting the form over HTTP with the solver cookies (which
@@ -35,7 +35,7 @@ class DroploadExtractor(BaseExtractor):
 
     With a trusted egress IP the media can already be in the first response, so
     that page is checked before paying for a solver round-trip.  Real gate pages
-    carry no stream at all: there FlareSolverr stays mandatory, and a missing
+    carry no stream at all: there Trawl stays mandatory, and a missing
     solver is reported immediately instead of guessing.
     """
 
@@ -76,9 +76,9 @@ class DroploadExtractor(BaseExtractor):
                     allow_direct=allow_direct,
                     tabs_till_verify=self.TURNSTILE_TABS,
                 )
-            except FlareSolverrError as exc:
+            except TrawlError as exc:
                 raise ExtractorError(
-                    f"Dropload extraction failed: FlareSolverr unavailable: {exc}"
+                    f"Dropload extraction failed: Trawl unavailable: {exc}"
                 ) from exc
             html = solution.response or ""
             cookie_header = solution.cookie_header
@@ -134,7 +134,7 @@ class DroploadExtractor(BaseExtractor):
         final_url = self._media_from_html(html)
 
         if not final_url and _TURNSTILE_GATE_RE.search(html):
-            logger.info("Dropload: Turnstile gate detected, trying FlareSolverr")
+            logger.info("Dropload: Turnstile gate detected, trying Trawl")
             solved_html, cookie_header, user_agent = await self._solve_turnstile(url)
             if user_agent:
                 extra_headers["User-Agent"] = user_agent
@@ -174,7 +174,7 @@ class DroploadExtractor(BaseExtractor):
             if gate_stuck:
                 raise ExtractorError(
                     "Dropload extraction failed: Cloudflare Turnstile challenge "
-                    "not solved by FlareSolverr"
+                    "not solved by Trawl"
                 )
             raise ExtractorError("Dropload extraction failed: no media URL found")
 

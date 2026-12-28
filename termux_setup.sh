@@ -91,11 +91,11 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
         ASOUND_PACKAGE="libasound2t64"
     fi
 
-    echo "[INFO] Inside Ubuntu: Installing Python, browser, media and runtime packages..."
+    echo "[INFO] Inside Ubuntu: Installing Python, media and runtime packages..."
     apt-get install -y --no-install-recommends --fix-missing \
         python3 python3-venv python-is-python3 python3-pip git curl wget xz-utils \
-        software-properties-common gnupg ca-certificates procps jq wireguard-tools \
-        xvfb xauth ffmpeg tor tor-geoipdb fonts-liberation fonts-dejavu \
+        ca-certificates procps jq wireguard-tools \
+        ffmpeg tor tor-geoipdb fonts-liberation fonts-dejavu \
         libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 \
         libxdamage1 libxfixes3 libxrandr2 libgbm1 "$ASOUND_PACKAGE" libpango-1.0-0 libcairo2 \
         libatspi2.0-0 libxshmfence1 libglu1-mesa libx11-xcb1 libxcb-dri3-0 libxss1 libxtst6 libxslt1.1
@@ -106,22 +106,6 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
         arm64) NODE_ARCH="arm64" ;;
         *) NODE_ARCH="" ;;
     esac
-
-    if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "arm64" ]; then
-        if ! grep -rq "xtradeb/apps" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
-            echo "[INFO] Inside Ubuntu: Adding ppa:xtradeb/apps for native Chromium..."
-            add-apt-repository -y ppa:xtradeb/apps
-            apt-get update -y
-        fi
-        echo "[INFO] Inside Ubuntu: Installing Chromium and ChromeDriver..."
-        apt-get install -y --no-install-recommends --fix-missing chromium chromium-driver libgl1-mesa-dri
-        if command -v chromedriver >/dev/null 2>&1; then
-            mkdir -p /app
-            ln -sf "$(command -v chromedriver)" /app/chromedriver
-        fi
-    else
-        echo "[WARN] Native Chromium PPA is not enabled for ${ARCH}; Turnstile/FlareSolverr may be unavailable."
-    fi
 
     NEED_NODE26=0
     if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
@@ -203,24 +187,6 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
         echo "[WARN] warp-register install failed: WARP stays unavailable."
     fi
 
-    FLARESOLVERR_VERSION="3.5.2"
-    FLARESOLVERR_DIR="/opt/flaresolverr"
-    FLARESOLVERR_STAMP="${FLARESOLVERR_DIR}/.ep_version"
-    if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "arm64" ]; then
-        if [ ! -f "${FLARESOLVERR_DIR}/src/flaresolverr.py" ] || [ "$(cat "$FLARESOLVERR_STAMP" 2>/dev/null || true)" != "$FLARESOLVERR_VERSION" ]; then
-            echo "[INFO] Inside Ubuntu: Installing FlareSolverr v${FLARESOLVERR_VERSION}..."
-            rm -rf "$FLARESOLVERR_DIR"
-            git clone --depth 1 --branch "v${FLARESOLVERR_VERSION}" \
-                https://github.com/FlareSolverr/FlareSolverr.git "$FLARESOLVERR_DIR"
-            rm -rf "${FLARESOLVERR_DIR}/.git"
-            printf '%s\n' "$FLARESOLVERR_VERSION" > "$FLARESOLVERR_STAMP"
-        else
-            echo "[INFO] FlareSolverr v${FLARESOLVERR_VERSION} already installed."
-        fi
-    else
-        echo "[WARN] Skipping local FlareSolverr install on 32-bit (${ARCH})."
-    fi
-
     EP_DIR="/root/EasyProxy"
     EP_REPO="https://github.com/realbestia1/EasyProxy.git"
 
@@ -242,11 +208,6 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'UBUNTU_SETUP'
 
     echo "[INFO] Upgrading pip in the virtual environment..."
     "$VENV_PYTHON" -m pip install --no-cache-dir --upgrade pip setuptools wheel
-
-    if [ -f "${FLARESOLVERR_DIR}/requirements.txt" ]; then
-        echo "[INFO] Installing FlareSolverr requirements..."
-        "$VENV_PYTHON" -m pip install --no-cache-dir -r "${FLARESOLVERR_DIR}/requirements.txt"
-    fi
 
     echo "[INFO] Installing EasyProxy requirements..."
     cd "$EP_DIR"
@@ -315,8 +276,6 @@ echo "[$(date '+%Y-%m-%d %H:%M:%S')] EasyProxy bootstrap"
 echo "=================================================="
 
 export ENABLE_WARP="${ENABLE_WARP:-false}"
-export FLARESOLVERR_DIR="/opt/flaresolverr"
-export FLARESOLVERR_LOG_LEVEL="${FLARESOLVERR_LOG_LEVEL:-error}"
 
 if [ ! -d "$EP_DIR" ]; then
     echo "[FATAL] $EP_DIR not found inside Ubuntu."
@@ -336,7 +295,7 @@ if [ -f .env ]; then
     set +a
 fi
 
-# Force Cloudflare DNS for every process (Chromium, Node, FlareSolverr), mirroring entrypoint.sh.
+# Force Cloudflare DNS for every process (Node), mirroring entrypoint.sh.
 if [ -w /etc/resolv.conf ]; then
     if "$VENV_PYTHON" - <<'PY' >/dev/null 2>&1
 import dns.resolver
@@ -527,11 +486,8 @@ fi
 
 # Compatibility cleanup for processes started by older EasyProxy launchers.
 pkill -TERM -f 'python3.*(app|easyproxy_start)' 2>/dev/null || true
-pkill -TERM -f 'flaresolverr\.py' 2>/dev/null || true
 pkill -TERM -x wireproxy 2>/dev/null || true
 pkill -TERM -x tor 2>/dev/null || true
-pkill -TERM -x chromedriver 2>/dev/null || true
-pkill -TERM Xvfb 2>/dev/null || true
 GUEST_STOP
     echo "Warning: could not stop guest processes through proot-distro login." >&2
     STOP_STATUS=1
@@ -669,15 +625,9 @@ proot-distro login "$DISTRO_NAME" -- bash -s <<'FINAL_VERIFY'
     verify_component "npm" "npm"
     verify_component "FFmpeg" "ffmpeg" "-version"
     verify_component "Tor" "tor"
-    verify_file "Xvfb" "$(command -v Xvfb 2>/dev/null || echo /usr/bin/Xvfb)" 1
     if [ "$REQ_64" -eq 1 ]; then
-        CHROME_BIN="$(command -v chromium 2>/dev/null || command -v chromium-browser 2>/dev/null || true)"
-        verify_component "Chromium" "${CHROME_BIN:-chromium}"
-        verify_component "ChromeDriver" "chromedriver"
-        verify_file "DriverMarker" "/app/chromedriver" 1
         verify_file "happy-dom" "/root/EasyProxy/node_modules/happy-dom/package.json" 1
         verify_file "undici" "/root/EasyProxy/node_modules/undici/package.json" 1
-        verify_file "FlareSolverr" "/opt/flaresolverr/src/flaresolverr.py" 1
     fi
 
     if [ "$failures" -ne 0 ]; then

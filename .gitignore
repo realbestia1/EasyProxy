@@ -1,11 +1,9 @@
 *.pyc
 /.venv/
 extractors/.dlhd_cache
-flaresolverr/
 byparr/
 .env
 /scratch
-/.shared_chromium_profile
 dlstreams_activity.txt
 /scripts/*
 # keep scripts required at runtime in the image

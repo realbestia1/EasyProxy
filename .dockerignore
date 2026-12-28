@@ -7,3 +7,9 @@ scratch/
 data/
 .venv/
 node_modules/
+/dist/
+/release_assets/
+/bin/
+/tests/
+/config.json
+flaresolverr/

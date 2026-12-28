@@ -1,8 +1,8 @@
 """streamcorner.* -> HLS extractor.
 
 The signed embed URL is only released to a Web Worker on the site's own origin
-(anti-tamper token), so it is resolved through Chrome: see
-``services/streamcorner_cdp.py``. Playlist and segments are plain HTTP on an
+(anti-tamper token), so it is resolved through a Trawl browser session: see
+``services/streamcorner_trawl.py``. Playlist and segments are plain HTTP on an
 open CDN, so no bridge is needed.
 """
 
@@ -11,7 +11,7 @@ import urllib.parse
 from typing import Any
 
 from extractors.base import BaseExtractor, ExtractorError
-from services.streamcorner_cdp import resolve_stream
+from services.streamcorner_trawl import resolve_stream
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class StreamcornerExtractor(BaseExtractor):
 
         m3u8 = await resolve_stream(provider, content_id)
         if not m3u8:
-            raise ExtractorError("Streamcorner: browser resolver failed")
+            raise ExtractorError("Streamcorner: Trawl resolver failed")
 
         headers = {"User-Agent": self.base_headers["User-Agent"]}
         logger.info("Streamcorner extracted: %s", m3u8[:90])

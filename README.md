@@ -23,13 +23,13 @@ A powerful, lightweight proxy server designed to handle HLS, M3U8, and DASH (MPD
 ## 🚀 Quick Start
 
 ### 🪟 Windows (Standalone Executable - Recommended on Windows)
-On Windows **nothing needs to be installed** (no Python, no Docker, no external tools):
+On Windows **no Python or Docker is needed**; Cloudflare/Turnstile solving requires a local Trawl server (default `http://127.0.0.1:8191`) or `TRAWL_URL`:
 1. Download **`EasyProxy-windows-amd64.zip`** from the [Releases](https://github.com/realbestia1/EasyProxy/releases/latest) section.
 2. Extract the ZIP into a folder of your choice.
 3. Launch **`EasyProxy.exe`**.
 4. Open the dashboard in your browser at **`http://localhost:7860`**.
 
-> All required components are preconfigured and bundled: Wireproxy (WARP/WireGuard), Tor (Snowflake) and FlareSolverr (portable Chromium with automatic Turnstile solving).
+> Bundled components: Wireproxy (WARP/WireGuard) and Tor (Snowflake) are included with the Windows executable. Trawl is bundled in the Docker image; on Windows, use a local/remote Trawl instance via `TRAWL_URL` (default `http://127.0.0.1:8191`).
 >
 > 🔄 **Built-in auto-update**: `EasyProxy.exe` updates itself with one click from the Web control panel (`/admin`) as soon as a new version is released on GitHub, or from a terminal with `EasyProxy.exe --update`.
 
@@ -47,8 +47,8 @@ EasyProxy plus solvers is fully supported on Android via Termux + Ubuntu proot.
 
 The setup supports proot-distro 5 and earlier releases, and installs Python dependencies in an isolated virtual environment at `/root/EasyProxy/.venv`.
 
-For Termux, full functionality (Chromium, ChromeDriver, Xvfb, FlareSolverr, FFmpeg, Tor, and Node 26 runners) requires a **64-bit (`arm64` / `amd64`)** device:
-- **32-bit ARM (`armhf` / `armv7`)**: base mode only (HTTP proxy, FFmpeg, Tor, and WARP/WireGuard). Local browser solvers (Turnstile / FlareSolverr / Chromium) and Node 26 (`happy-dom`) are unavailable; you can still point `FLARESOLVERR_API_URL` in `.env` to an external FlareSolverr instance.
+For Termux, full functionality (FFmpeg, Tor, and Node 26 runners) requires a **64-bit (`arm64` / `amd64`)** device:
+- **32-bit ARM (`armhf` / `armv7`)**: base mode only (HTTP proxy, FFmpeg, Tor, and WARP/WireGuard). Node 26 (`happy-dom`) is unavailable; browser solving uses an external Trawl instance via `TRAWL_URL` in `.env`.
 - **32-bit x86 (`i386` / `i686`)**: unsupported (`proot-distro` Ubuntu has no `386` image).
 
 The setup also installs `wireproxy` (arm64/armv7) and the pinned WARP registration
@@ -89,7 +89,7 @@ easyproxy-update
 
 | Method | Description |
 | :--- | :--- |
-| **Windows Standalone** | Portable, self-contained executable (`EasyProxy.exe`) with Tor, WARP and FlareSolverr bundled. No prerequisites. |
+| **Windows Standalone** | Portable, self-contained executable (`EasyProxy.exe`) with Tor and WARP bundled; Cloudflare/Turnstile solving requires a local Trawl server (default `http://127.0.0.1:8191`) or `TRAWL_URL`. |
 | **Docker** | Standard `docker build .` uses the single `Dockerfile` with solvers included. |
 | **Docker Compose** | Run the complete stack (Proxy + Solvers) with `docker-compose up -d`. |
 | **HuggingFace** | Use `Dockerfile-hf` for seamless deployment on HF Spaces. |
@@ -149,12 +149,16 @@ Pasted profiles are auto-sanitized before the interface is created:
 * **Limitation:** Endpoints are strictly TCP-only (UDP is not proxied).
 
 
-### 🧩 FlareSolverr
-The Docker image includes FlareSolverr, Chromium, and Xvfb, operating entirely on-demand to optimize resource usage:
-* **On-Demand Execution:** Launched only when a Cloudflare challenge is detected, and terminates immediately after completion.
+### 🧩 Trawl
+The Docker image bundles Trawl (Bun + Camoufox Firefox) and starts it on-demand when a Cloudflare/Turnstile gate is detected or Streamcorner needs a browser session. Once started it stays running until EasyProxy shuts down:
+* **On-Demand Persistent Process:** Launched on the first request that needs it and kept running until EasyProxy shuts down.
+* **Automatic Browser Pool:** Browsers stay cold/sleeping until requests wake them on demand (cold boot). Pool size is computed from effective/cgroup RAM (~512 MiB reserved for OS/app plus 768 MiB per browser, minimum `1`, capped by `TRAWL_BROWSER_POOL_MAX`, default `8`); set `TRAWL_BROWSER_POOL_SIZE` to a positive integer (or `auto`) to force a value. Idle browsers retire after `TRAWL_BROWSER_IDLE_TIMEOUT_MS` (default `30000`, `0` disables retirement). Named sessions queue up to `TRAWL_BROWSER_SESSION_MAX_ENTRIES` (default `max(16, pool)`).
 * **Route Integration:** Inherits the currently selected proxy or WARP route.
 * **Session Handover:** Automatically captures and applies the resulting cookies and User-Agent.
+* **Turnstile-Gated Players & Streamcorner:** DLStreams premium/player gates, Sportsonline gated streams and Streamcorner's worker-gated embed are solved with Trawl.
 * **Fail-Closed Security:** If WARP is active and the solver route is unavailable, requests fail closed rather than falling back to a direct connection.
+
+Outside Docker (Windows/Termux), point `TRAWL_URL` to a running Trawl instance (default `http://127.0.0.1:8191`); EasyProxy will not spawn or manage the local process in that mode.
 
 ---
 

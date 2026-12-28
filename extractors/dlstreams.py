@@ -376,7 +376,7 @@ class DLStreamsExtractor(BaseExtractor):
     # (6s page + 6s iframe + 6s probe), so 20s was gone after the first player.
     # 40s covers a couple of candidates and still fits REQUEST_TIMEOUT_TOTAL.
     EXTRACT_BUDGET_SECONDS = 60.0
-    # The Turnstile solver may cold-start Chromium (up to ~60s for two attempts).
+    # The Trawl solver may cold-start Camoufox (up to ~60s for two attempts).
     REQUEST_TIMEOUT_TOTAL = 120
     CANDIDATE_TIMEOUT_SECONDS = 15
     # No resolved-URL cache and no host backoff: the extractor endpoint answers
@@ -844,28 +844,30 @@ class DLStreamsExtractor(BaseExtractor):
                 gate_key,
             )
             return None
-        try:
-            from services.turnstile_cdp import solve_premium_ticket
-        except Exception as e:
-            logger.debug("DLStreams: premium solver unavailable: %s", e)
-            return None
         proxy = _cfg.get_solver_proxy_url(getattr(self, "_session_proxy", None))
+        allow_direct = bool(getattr(self, "_force_direct", False)) or _cfg.is_direct_connection_allowed(
+            self.bypass_warp_active
+        )
         logger.debug(
             "DLStreams: premium solver via %s (token route %s)",
             proxy,
             getattr(self, "_session_proxy", None),
         )
+        solution = None
         try:
-            solution = await solve_premium_ticket(
+            from services.turnstile_trawl import solve_premium_ticket as trawl_solve
+            solution = await trawl_solve(
                 page_url,
                 proxy=proxy,
                 timeout=self.PREMIUM_SOLVE_TIMEOUT_SECONDS,
                 parent_url=parent_url,
                 attempts=1,
+                allow_direct=allow_direct,
             )
         except Exception as e:
-            logger.warning("DLStreams: premium solver failed: %s", e)
-            solution = None
+            logger.debug("DLStreams: Trawl premium solver unavailable: %s", e)
+        if solution:
+            logger.info("DLStreams: premium ticket obtained via Trawl for %s", page_url)
         if not solution or not solution.get("success") or not solution.get("ticket"):
             type(self)._premium_gate_down_until[gate_key] = (
                 time.monotonic() + self.PREMIUM_GATE_BACKOFF_SECONDS
@@ -883,7 +885,7 @@ class DLStreamsExtractor(BaseExtractor):
     async def _solve_gated_player(
         self, page_url: str, parent_url: str | None = None
     ) -> tuple[str, str | None] | None:
-        """Solve the xstream Turnstile gate in headless Chromium (best effort).
+        """Solve the xstream Turnstile gate via Trawl (best effort).
 
         ``parent_url`` is the page embedding the player iframe: the player only
         serves its config when loaded from there (a direct navigation gets
@@ -891,26 +893,28 @@ class DLStreamsExtractor(BaseExtractor):
         """
         if str(os.getenv("DLSTREAMS_TURNSTILE_SOLVER", "1")).strip().lower() in {"0", "off", "false", "no"}:
             return None
-        try:
-            from services.turnstile_cdp import solve_player_stream
-        except Exception as e:
-            logger.debug("DLStreams: Turnstile solver unavailable: %s", e)
-            return None
         proxy = _cfg.get_solver_proxy_url(getattr(self, "_session_proxy", None))
+        allow_direct = bool(getattr(self, "_force_direct", False)) or _cfg.is_direct_connection_allowed(
+            self.bypass_warp_active
+        )
         logger.debug(
             "DLStreams: player solver via %s (playback route %s)",
             proxy,
             getattr(self, "_session_proxy", None),
         )
+        solution = None
         try:
-            solution = await solve_player_stream(
+            from services.turnstile_trawl import solve_player_stream as trawl_solve
+            solution = await trawl_solve(
                 page_url,
                 proxy=proxy,
                 parent_url=parent_url,
+                allow_direct=allow_direct,
             )
         except Exception as e:
-            logger.warning("DLStreams: Turnstile solver failed: %s", e)
-            return None
+            logger.debug("DLStreams: Trawl Turnstile solver unavailable: %s", e)
+        if solution:
+            logger.info("DLStreams: player Turnstile gate solved via Trawl")
         if not solution:
             return None
         if not solution.get("success"):
@@ -963,7 +967,7 @@ class DLStreamsExtractor(BaseExtractor):
         solution = await self._solve_premium_ticket(
             iframe_src, parent_url=parent_url
         )
-        # Chromium runs outside the extraction budget: hand the remaining
+        # Trawl runs outside the extraction budget: hand the remaining
         # work the time the solver consumed.
         deadline += time.monotonic() - solve_started
         if solution:
@@ -1464,12 +1468,12 @@ class DLStreamsExtractor(BaseExtractor):
                 # The premium edge needs a per-viewer token on the playlist URL,
                 # so hand over the tokenized URL (validation bundles it too).
                 # Only the premium player gates that token behind Turnstile;
-                # its ticket lasts hours, so Chrome opens on a cache miss only.
+                # its ticket lasts hours, so Trawl opens on a cache miss only.
                 premium_parts = premium_playlist_parts(stream_url)
                 if premium_parts and (
                     "dembed.st" in iframe_src or "premiumtv" in iframe_src
                 ):
-                    # Token first: Chromium only starts when the edge asks for a
+                    # Token first: Trawl only starts when the edge asks for a
                     # ticket, so a valid session never pays the solver cost.
                     stream_url, deadline = await self._premium_token_or_solver(
                         entry_session,

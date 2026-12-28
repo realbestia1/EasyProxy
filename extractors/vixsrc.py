@@ -16,7 +16,7 @@ from config_store import DEFAULT_RECORDINGS_DIR
 from config import WARP_PROXY_URL, get_connector_for_proxy, SELECTED_PROXY_CONTEXT, STRICT_PROXY_CONTEXT, get_solver_proxy_url, get_extractor_proxies, get_ordered_proxies_for_url, should_allow_direct_fallback, mark_proxy_dead, DEAD_PROXIES, _proxy_lock, ALL_PROXY_ERRORS
 import config as _cfg
 from extractors.base import ExtractorError
-from services.flaresolverr import FlareSolverrSolution, shutdown_flare_solver, solve_cloudflare
+from services.trawl import TrawlSolution, solve_cloudflare
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class CloudflareChallengeError(ExtractorError):
 
 
 class _CurlResponse:
-    """Small response adapter shared by curl_cffi and FlareSolverr results."""
+    """Small response adapter shared by curl_cffi and Trawl results."""
 
     def __init__(self, text_content: str, status: int, response_url: str, headers: dict | None = None):
         self._text = text_content
@@ -279,7 +279,7 @@ class VixSrcExtractor:
                 self._solver_user_agent = cached_ua
             logger.debug("Loaded VixSrc solver cookies for %s", domain)
 
-    def _save_solver_solution(self, url: str, solution: FlareSolverrSolution) -> None:
+    def _save_solver_solution(self, url: str, solution: TrawlSolution) -> None:
         domain = self._cookie_cache_domain(url) or self._cookie_cache_domain(solution.url)
         if not domain:
             return
@@ -307,7 +307,7 @@ class VixSrcExtractor:
             cookie_expiries = []
             for cookie in merged.values():
                 try:
-                    expiry = float(cookie.get("expiry", 0) or 0)
+                    expiry = float(cookie.get("expiry", cookie.get("expires", 0)) or 0)
                     if expiry > 10_000_000_000:
                         expiry /= 1000
                     if expiry > now:
@@ -358,7 +358,7 @@ class VixSrcExtractor:
 
     def _remember_solver_solution(
         self,
-        solution: FlareSolverrSolution,
+        solution: TrawlSolution,
         proxy: str | None,
         url: str | None = None,
     ) -> None:
@@ -373,7 +373,7 @@ class VixSrcExtractor:
         self.last_used_direct = proxy is None
         self._save_solver_solution(url or solution.url, solution)
         logger.info(
-            "VixSrc FlareSolverr solved challenge: route=%s solver_proxy=%s cookies=%d",
+            "VixSrc Trawl solved challenge: route=%s solver_proxy=%s cookies=%d",
             self.last_used_proxy or "direct",
             get_solver_proxy_url(self.last_used_proxy) or "direct",
             len(solution.cookies),
@@ -393,7 +393,7 @@ class VixSrcExtractor:
         self._remember_solver_solution(solution, proxy, url=url)
         return solution
 
-    async def _flaresolverr_response(
+    async def _trawl_response(
         self,
         url: str,
         headers: dict | None = None,
@@ -401,6 +401,28 @@ class VixSrcExtractor:
     ):
         solution = await self._solve_cloudflare(url, headers=headers, forced_proxy=forced_proxy)
         return _CurlResponse(solution.response, solution.status, solution.url)
+
+    def _curl_impersonations(self) -> list[str]:
+        firefox = "firefox/" in self._solver_user_agent.lower()
+        chrome = ["chrome131", "chrome124", "chrome120"]
+        if firefox:
+            preferred = [
+                "firefox160", "firefox155", "firefox154", "firefox153",
+                "firefox147", "firefox144", "firefox135", "firefox133", "firefox",
+            ]
+        else:
+            preferred = chrome
+        try:
+            from curl_cffi.requests.impersonate import BrowserType
+            available = {b.value for b in BrowserType}
+        except Exception:
+            return preferred
+        filtered = [name for name in preferred if name in available]
+        if filtered:
+            return filtered
+        if firefox:
+            return [name for name in chrome if name in available] or chrome
+        return preferred
 
     async def _make_curl_request(self, url: str, headers: dict = None, forced_proxy: str | None = None):
         """Fetch Cloudflare-protected embeds with curl_cffi and proxy rotation."""
@@ -430,7 +452,7 @@ class VixSrcExtractor:
         ):
             proxies_to_try.append(None)
 
-        impersonations = ["chrome131", "chrome124", "chrome120"]
+        impersonations = self._curl_impersonations()
         last_status = None
         last_error = None
         final_headers = self._fresh_headers(**(headers or {}))
@@ -507,7 +529,7 @@ class VixSrcExtractor:
                     last_error = exc
 
         # A VixSrc 403 can be a bare block page without Cloudflare's usual
-        # challenge markers.  When a route exists, give FlareSolverr a chance
+        # challenge markers.  When a route exists, give Trawl a chance
         # anyway; this is especially important for the explicit DIRECT route
         # used when WARP is disabled.
         if challenge_detected or last_status == 403:
@@ -521,17 +543,17 @@ class VixSrcExtractor:
                     # reused when this request explicitly selected direct.
                     self.session_proxy = None
                 logger.info(
-                    "VixSrc 403/challenge fallback: starting FlareSolverr for %s via %s",
+                    "VixSrc 403/challenge fallback: starting Trawl for %s via %s",
                     url,
                     solver_proxy or "direct",
                 )
-                return await self._flaresolverr_response(
+                return await self._trawl_response(
                     url,
                     headers=final_headers,
                     forced_proxy=solver_proxy,
                 )
             except Exception as solver_exc:
-                logger.warning("FlareSolverr challenge solve failed for %s: %s", url, solver_exc)
+                logger.warning("Trawl challenge solve failed for %s: %s", url, solver_exc)
                 raise CloudflareChallengeError(
                     f"Cloudflare challenge solve failed for {url}: {solver_exc}"
                 ) from solver_exc
@@ -645,18 +667,18 @@ class VixSrcExtractor:
                     if self._is_cloudflare_challenge(content, status):
                         logger.info(
                             "Cloudflare challenge screen or status %s detected for %s. "
-                            "Starting FlareSolverr on-demand...",
+                            "Starting Trawl on-demand...",
                             status,
                             url,
                         )
                         try:
-                            return await self._flaresolverr_response(
+                            return await self._trawl_response(
                                 url,
                                 headers=final_headers or self._default_headers(),
                                 forced_proxy=forced_proxy or request_proxy,
                             )
                         except Exception as solver_exc:
-                            logger.warning("FlareSolverr failed for %s: %s", url, solver_exc)
+                            logger.warning("Trawl failed for %s: %s", url, solver_exc)
                             raise CloudflareChallengeError(
                                 f"Cloudflare challenge solve failed for {url}: {solver_exc}"
                             ) from solver_exc
@@ -835,7 +857,7 @@ class VixSrcExtractor:
         except CloudflareChallengeError:
             raise
         except Exception as curl_err:
-            # 404 means content not found — FS won't help, skip cascading fallbacks
+            # 404 means content not found — Trawl won't help, skip cascading fallbacks
             if "404" in str(curl_err):
                 raise ExtractorError(f"VixSrc API endpoint not found (404): {api_url}")
             if self._is_timeout_like(curl_err):
@@ -1243,7 +1265,7 @@ class VixSrcExtractor:
             final_url = await _extract_from_html(response.text)
 
             # StreamingCommunity can return an embed token with only a few
-            # seconds left. If FlareSolverr solved the challenge after that
+            # seconds left. If Trawl solved the challenge after that
             # token expired, refresh the parent iframe once for a new token.
             # This is not a solver retry: a failed challenge remains terminal.
             if not final_url and "/iframe/" in parsed_url.path and self._is_expired_embed_response(response.text):
@@ -1314,4 +1336,3 @@ class VixSrcExtractor:
         self._route_sessions.clear()
         self.session = None
         self.session_proxy = None
-        await shutdown_flare_solver()

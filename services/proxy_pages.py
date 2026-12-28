@@ -931,7 +931,7 @@ class HLSProxyPagesMixin:
         })
 
     # Extractors that launch a browser (Turnstile solver) and can exhaust the RAM
-    # of small instances during the bulk test. vixsrc (FlareSolverr) is not listed
+    # of small instances during the bulk test. vixsrc (Trawl) is not listed
     # here: it is already protected by the dynamic available-RAM check.
     _BROWSER_TEST_EXTRACTORS = frozenset({"sportsonline", "dlstreams"})
 

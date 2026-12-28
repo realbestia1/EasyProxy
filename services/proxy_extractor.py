@@ -31,7 +31,7 @@ import services.extractor_subtitles as extractor_subtitles
 _EXTRACT_INFLIGHT: dict[tuple, asyncio.Task] = {}
 
 # A URL whose extraction keeps failing (e.g. a Turnstile page that launches
-# Chromium and never solves) is not retried for a while, so a player loop
+# Trawl and never solves) is not retried for a while, so a player loop
 # cannot keep a browser process alive forever.
 _EXTRACT_FAILS: dict[str, int] = {}
 _EXTRACT_BACKOFF_UNTIL: dict[str, float] = {}

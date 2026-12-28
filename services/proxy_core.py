@@ -286,11 +286,6 @@ class HLSProxyCoreMixin:
                 # health probes do not count as playback activity.
                 await self._recycle_idle_warp(time.monotonic())
 
-                # 6. Stop the private Xvfb (~75 MB) once no Turnstile solve ran
-                # for its idle window.
-                from services import turnstile_cdp
-                turnstile_cdp.stop_xvfb_if_idle()
-
             except Exception as e:
                 logger.error("Cleanup stale sessions error: %s", e)
                 await asyncio.sleep(10)

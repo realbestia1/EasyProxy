@@ -2,7 +2,21 @@
 # Optimized EasyProxy runtime
 # Compatible with AMD64 and ARM64 (Oracle VPS)
 
+# Trawl provider image (Bun + Camoufox). The EasyStreams overlay applies the
+# proxy-bound Tier 1 replay patches; Trawl's /v1 adapter filename is upstream.
+ARG TRAWL_IMAGE=ghcr.io/germondai/trawl:2.0.1
+
 FROM node:26-bookworm-slim AS nodebin
+
+FROM ${TRAWL_IMAGE} AS trawl
+ARG TRAWL_OVERLAY_COMMIT=e77693be914fd69c04a33359e5d36f6f6d355c53
+RUN set -eux; \
+    base="https://raw.githubusercontent.com/realbestia1/trawl/${TRAWL_OVERLAY_COMMIT}/deploy/easystreams"; \
+    curl -fsSL "$base/orchestrator.ts" -o /app/packages/tiers/src/orchestrator.ts; \
+    curl -fsSL "$base/types-index.ts" -o /app/packages/types/src/index.ts; \
+    curl -fsSL "$base/validation.ts" -o /app/apps/api/src/validation.ts; \
+    curl -fsSL "$base/flaresolverr.ts" -o /app/apps/api/src/adapters/flaresolverr.ts; \
+    curl -fsSL "$base/detect.ts" -o /app/packages/tiers/src/utils/detect.ts
 
 FROM python:3.12-slim-bookworm
 
@@ -25,14 +39,43 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     procps \
     ffmpeg \
     fonts-dejavu \
-    chromium \
-    chromium-common \
-    chromium-driver \
-    xvfb \
-    xauth \
     dumb-init \
     ca-certificates \
     libatomic1 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libatspi2.0-0 \
+    libcairo2 \
+    libcairo-gobject2 \
+    libdbus-1-3 \
+    libdbus-glib-1-2 \
+    libfontconfig1 \
+    libgdk-pixbuf-2.0-0 \
+    libglib2.0-0 \
+    libgtk-3-0 \
+    libnspr4 \
+    libnss3 \
+    libpango-1.0-0 \
+    libpangocairo-1.0-0 \
+    libx11-6 \
+    libx11-xcb1 \
+    libxcb1 \
+    libxcb-shm0 \
+    libxcomposite1 \
+    libxcursor1 \
+    libxdamage1 \
+    libxext6 \
+    libxfixes3 \
+    libxi6 \
+    libxrandr2 \
+    libxrender1 \
+    libxss1 \
+    libxtst6 \
+    libdrm2 \
+    libgbm1 \
+    libasound2 \
+    fonts-liberation \
+    libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 
 # Debian bookworm ships Node 18; happy-dom requires >= 20 and the runners
@@ -43,14 +86,15 @@ COPY --from=nodebin /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && node --version
 
-# FlareSolverr is part of this image, but EasyProxy starts it only on-demand
-# when VixSrc returns a Cloudflare challenge.
-ARG FLARESOLVERR_VERSION=3.5.2
-RUN set -eux; \
-    git clone --depth 1 --branch "v${FLARESOLVERR_VERSION}" \
-        https://github.com/FlareSolverr/FlareSolverr.git /opt/flaresolverr; \
-    pip install --no-cache-dir -r /opt/flaresolverr/requirements.txt; \
-    rm -rf /opt/flaresolverr/.git
+# Trawl (Bun + Camoufox) is bundled in the image and started on-demand by services/trawl.py.
+COPY --from=trawl /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=trawl /opt/trawl-waf /opt/trawl-waf
+COPY --from=trawl /opt/powsolve /opt/powsolve
+COPY --from=trawl /opt/camoufox /opt/camoufox
+COPY --from=trawl /opt/trawl-geoip.mmdb /opt/trawl-geoip.mmdb
+COPY --from=trawl /opt/trawl-browser-cache /opt/trawl-browser-cache
+COPY --from=trawl /opt/trawl-fpgen /opt/trawl-fpgen
+COPY --from=trawl /app /opt/trawl
 
 # WARP config generator and stable userspace SOCKS5 relay.
 # The generator is pinned so image rebuilds remain reproducible. It is used
@@ -97,8 +141,6 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # 3. Environment Settings
 ENV PYTHONPATH=/app
-ENV FLARESOLVERR_DIR=/opt/flaresolverr
-ENV FLARESOLVERR_LOG_LEVEL=error
 
 # Copia esplicita
 COPY . .
@@ -113,11 +155,6 @@ RUN npm install --no-cache --no-save --prefix /app happy-dom@20.10.6
 
 RUN mkdir -p /app/node_modules \
     && ln -s /usr/share/nodejs/undici /app/node_modules/undici
-
-# FlareSolverr uses this Docker marker to avoid downloading an
-# undetected_chromedriver binary for the wrong CPU architecture. Debian's
-# chromedriver comes from the same package set as Chromium above.
-RUN ln -sf "$(command -v chromedriver)" /app/chromedriver
 
 RUN chmod +x entrypoint.sh scripts/wireproxy_ctl.sh
 

@@ -59,7 +59,7 @@ class SportsonlineExtractor(BaseExtractor):
     """Sportsonline/Sportzonline URL extractor for M3U8 streams."""
 
     EXTRACT_BUDGET_SECONDS = 20.0
-    # The Turnstile solver may cold-start Chromium, so the whole extraction is
+    # The Trawl solver may cold-start Camoufox, so the whole extraction is
     # slower than the plain HTTP path.
     REQUEST_TIMEOUT_TOTAL = 120
     CANDIDATE_TIMEOUT_SECONDS = 6.0
@@ -625,6 +625,21 @@ class SportsonlineExtractor(BaseExtractor):
                         logger.warning(f"Failed candidate {candidate_url}: {e}")
 
                 if not iframe_html:
+                    solved = await self._solve_gated_stream(iframe_url, parent_url=main_url)
+                    if solved:
+                        solved_stream, solver_ua = solved
+                        m3u8_url = self._normalize_stream_url(solved_stream, iframe_url)
+                        parsed_iframe = urlparse(iframe_url)
+                        headers = {
+                            "Referer": iframe_url,
+                            "Origin": f"{parsed_iframe.scheme}://{parsed_iframe.netloc}",
+                            "User-Agent": solver_ua or user_agent,
+                        }
+                        logger.info(
+                            "Found M3U8 URL via Trawl after iframe fetch failure: %s",
+                            m3u8_url,
+                        )
+                        return self._result(m3u8_url, headers)
                     raise ExtractorError(
                         "All iframe candidates failed (blocked, rate-limited, or connection errors)."
                     )
@@ -783,25 +798,30 @@ class SportsonlineExtractor(BaseExtractor):
     async def _solve_gated_stream(
         self, page_url: str, parent_url: str | None = None
     ) -> tuple[str, str | None] | None:
-        """Solve the player Turnstile gate in headless Chromium (best effort).
+        """Solve the player Turnstile gate via Trawl (best effort).
 
         ``parent_url`` is the channel page embedding the player iframe: the
         player only serves its config when loaded from there.
         """
         if str(os.getenv("SPORTSONLINE_TURNSTILE_SOLVER", "1")).strip().lower() in {"0", "off", "false", "no"}:
             return None
+        proxy = _cfg.get_solver_proxy_url(getattr(self, "_session_proxy", None))
+        allow_direct = bool(getattr(self, "_force_direct", False)) or _cfg.is_direct_connection_allowed(
+            self.bypass_warp_active
+        )
+        solution = None
         try:
-            from services.turnstile_cdp import solve_player_stream
-        except Exception as e:  # pragma: no cover - optional dependency path
-            logger.debug("Sportsonline: Turnstile solver unavailable: %s", e)
-            return None
-        try:
-            solution = await solve_player_stream(
-                page_url, proxy=self._session_proxy, parent_url=parent_url
+            from services.turnstile_trawl import solve_player_stream as trawl_solve
+            solution = await trawl_solve(
+                page_url,
+                proxy=proxy,
+                parent_url=parent_url,
+                allow_direct=allow_direct,
             )
         except Exception as e:
-            logger.warning("Sportsonline: Turnstile solver failed: %s", e)
-            return None
+            logger.debug("Sportsonline: Trawl Turnstile solver unavailable: %s", e)
+        if solution:
+            logger.info("Sportsonline: Turnstile gate solved via Trawl")
         if not solution:
             return None
         if not solution.get("success"):
