@@ -995,9 +995,13 @@ class HLSProxyPagesMixin:
             async def _test(name, url):
                 async with sem:
                     entry = {"extractor": name, "url": url, "ok": False}
+                    base_key = str(name or "").replace("_direct", "").replace("_noproxy", "")
+                    admin_warp_off, admin_proxy_off = _shared.get_extractor_routing_overrides(base_key)
+                    warp_token = _shared.BYPASS_WARP_CONTEXT.set(admin_warp_off)
+                    proxy_token = _shared.BYPASS_PROXIES_CONTEXT.set(admin_proxy_off)
                     try:
                         async with self.borrow_extractor(
-                            url, headers, host=name
+                            url, headers, host=name, bypass_warp=admin_warp_off
                         ) as extractor:
                             timeout = getattr(extractor, "REQUEST_TIMEOUT_TOTAL", 30)
                             result = await asyncio.wait_for(
@@ -1012,6 +1016,9 @@ class HLSProxyPagesMixin:
                         entry["error"] = "timeout"
                     except Exception as e:
                         entry["error"] = f"{type(e).__name__}: {e}"[:300]
+                    finally:
+                        _shared.BYPASS_WARP_CONTEXT.reset(warp_token)
+                        _shared.BYPASS_PROXIES_CONTEXT.reset(proxy_token)
                     results.append(entry)
 
             await asyncio.gather(*(_test(k, u) for k, u in configured.items()))
