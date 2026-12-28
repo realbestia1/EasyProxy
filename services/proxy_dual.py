@@ -16,7 +16,7 @@ from urllib.parse import urljoin
 import aiohttp
 
 import config_store
-from config import check_password, resolve_proxy_alias
+from config import check_password, is_warp_proxy_url, resolve_proxy_alias
 from services.proxy_shared import (
     BYPASS_PROXIES_CONTEXT,
     BYPASS_WARP_CONTEXT,
@@ -373,7 +373,7 @@ class HLSProxyDualMixin:
                 raise DualLinksError(502, "extractor returned an invalid media URL")
             if not await resolves_publicly(stream_url, require_https=False):
                 raise DualLinksError(502, "extractor media URL does not resolve publicly")
-            if warp_off and selected_proxy and "127.0.0.1" in selected_proxy:
+            if warp_off and is_warp_proxy_url(selected_proxy):
                 selected_proxy = None
             return {
                 "url": stream_url,
