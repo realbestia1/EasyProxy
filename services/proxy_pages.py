@@ -38,6 +38,23 @@ _CONFIG_RESET_SECTIONS = {
     "warp_off": ("warp_off_extractors",),
 }
 
+# Site aliases exposed in UI/single-extractor test; canonical comes from the registry.
+_UI_EXTRACTOR_ALIASES = (
+    "bintv", "sportontv", "reedstreams", "gurux",
+    "pitsport", "guidetv", "live24", "realembeds",
+    "tvatlas", "globalfreetv", "byse",
+)
+
+
+def _get_extractor_aliases() -> dict[str, str]:
+    from extractors.registry_resolver import _HOST_INDEX
+    aliases = {}
+    for alias in _UI_EXTRACTOR_ALIASES:
+        entry = _HOST_INDEX.get(alias)
+        if entry is not None and entry.name and entry.name != alias:
+            aliases[alias] = entry.name
+    return aliases
+
 
 def _proxy_route_key(proxy_url: str):
     """Endpoint identity for speedtest dedupe: the same tunnel entered twice
@@ -889,6 +906,7 @@ class HLSProxyPagesMixin:
         config["warp_status"] = await self.get_warp_status()
         config["warp_ip"] = getattr(self, '_warp_ip', '')
         config["available_extractors"] = self._get_available_extractors()
+        config["extractor_aliases"] = self._get_extractor_aliases()
         config["system_stats"] = get_system_stats()
         config["active_streams"] = _shared.get_active_streams()
         from services.proxy_extractor import extractor_activity
@@ -906,6 +924,9 @@ class HLSProxyPagesMixin:
                     short = attr_name[:-len(suffix)].lower()
                     names.append(short)
         return sorted(names)
+
+    def _get_extractor_aliases(self):
+        return _get_extractor_aliases()
 
     @admin_guard
     async def handle_admin_api_update(self, request):
@@ -1163,7 +1184,8 @@ class HLSProxyPagesMixin:
         if custom_url and not extractor:
             return web.json_response({"error": "url requires extractor"}, status=400)
         if extractor:
-            if extractor not in self._get_available_extractors():
+            allowed = set(self._get_available_extractors()) | set(self._get_extractor_aliases())
+            if extractor not in allowed:
                 return web.json_response({"error": f"Unknown extractor: {extractor}"}, status=400)
             if custom_url:
                 try:
@@ -1260,7 +1282,8 @@ class HLSProxyPagesMixin:
                     return
 
             if extractor:
-                url = urls.get(extractor, "")
+                canonical = _get_extractor_aliases().get(extractor)
+                url = urls.get(extractor, "") or (urls.get(canonical, "") if canonical else "")
                 if not url:
                     _EXTRACTOR_TEST_STATE["results"] = []
                     _EXTRACTOR_TEST_STATE["skipped"] = [extractor]

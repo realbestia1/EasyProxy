@@ -128,13 +128,13 @@ class PlaylistBuilder:
                 elif 'tvizle.tr' in logical_line and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=tvizle&redirect_stream=true&d={encoded_url}"
-                elif 'tim-streams.com' in logical_line and '/extractor/' not in logical_line:
+                elif ('tim-streams.com' in logical_line or re.search(r'https?://(?:www\.)?bintv\.app/(?:watch|player|matches|match|channel|live)/', logical_line, re.IGNORECASE)) and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=timstreams&redirect_stream=true&d={encoded_url}"
                 elif 'streamfree.top' in logical_line and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=streamfree&redirect_stream=true&d={encoded_url}"
-                elif re.search(r'ppv(?:s)?\.(?:st|tj|pk|rw|ms|bi|ug)(?:[/?#]|$)', logical_line) and '/extractor/' not in logical_line:
+                elif re.search(r'(?:ppv(?:s)?\.(?:st|tj|pk|rw|ms|bi|ug)(?:[/?#]|$)|https?://(?:www\.)?sportontv\.stream/(?:new3/)?player\.html|https?://(?:www\.)?reedstreams\.(?:pk|st|link|to)/(?:watch|match)/)', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=ppv&redirect_stream=true&d={encoded_url}"
                 elif ('fctv33' in logical_line or 'mpgreatestclgczbmiddle' in logical_line) and '/extractor/' not in logical_line:
@@ -149,6 +149,27 @@ class PlaylistBuilder:
                 elif ('matchora.pro' in logical_line or 'matchora.to' in logical_line or logical_line.startswith('matchora://')) and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=matchora&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'(?:https?://(?:www\.)?(?:ondemand\.st|damitv\.st|damitv\.app|damitv\.pro|damitvsports\.com|90minutes\.pro)/channel/|https?://play\.damitv\.st/player/hls/)', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=ondemand&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'(?:https?://(?:www\.)?(?:embdlol\.st|realembeds\.xyz)/embed/|https?://(?:www\.)?pitsport\.st/programs/|https?://(?:www\.)?(?:guidetv\.live|livelive24\.st)/[^\s]*match/)', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=embdlol&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'(?:https?://(?:www\.)?aurasports\.(?:live|xyz|biz)/event/|https?://(?:www\.)?gurux\.sportsguru\.st/(?:watch|embed)/)', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=aurasports&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'https?://(?:www\.)?streamultrashq\.com/(?:live-tv/|hosting/player\.php)', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=streamultras&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'https?://(?:www\.)?futbol-x\.(?:xyz|top)/live/', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=futbolx&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'https?://(?:www\.)?tvnow\.st/watch/', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=tvnow&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'(?:https?://(?:www\.)?tvatlas\.app/channel/|https?://(?:www\.)?globalfreetv\.com/channels/)', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=iptvorg&redirect_stream=true&d={encoded_url}"
                 elif '/extractor/video' in logical_line:
                     parsed = urllib.parse.urlsplit(logical_line)
                     path_with_query = parsed.path + ('?' + parsed.query if parsed.query else '')

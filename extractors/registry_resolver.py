@@ -49,6 +49,11 @@ _SPORTSONLINE_PATH_PATTERNS = (
 )
 
 _FCTV33_MARKER = re.compile(r"(?:#|%23)fctv33(?![a-z0-9])", re.IGNORECASE)
+_ONDEMAND_CHANNEL_PATTERN = (
+    r"^https?://(?:www\.)?(?:ondemand\.st|damitv\.st|damitv\.app|damitv\.pro|"
+    r"damitvsports\.com|90minutes\.pro)/channel/[^/?#]+"
+)
+_ONDEMAND_PLAYER_PATTERN = r"^https?://play\.damitv\.st/player/hls/?\?(?:[^#]*&)?url="
 _MEDIA_EXTENSIONS = (
     ".mp4", ".m3u8", ".ts", ".mkv", ".avi", ".mov", ".flv", ".wmv",
     ".mp3", ".aac", ".m4a", ".mpd",
@@ -312,18 +317,28 @@ _ENTRIES = (
     _Entry("tvizle", TVizleExtractor, hosts=("tvizle",),
            match=_host_endswith("tvizle.tr"),
            url_proxy="url", key_name="tvizle"),
-    _Entry("timstreams", TimStreamsExtractor, hosts=("timstreams", "tim-streams"),
-           match=_sub("tim-streams.com", "ehgembxe.cfd", lower=True),
-           url_proxy="url", key_name="timstreams"),
+    _Entry("timstreams", TimStreamsExtractor, hosts=("timstreams", "tim-streams", "bintv"),
+           match=_any_of(
+               _sub("tim-streams.com", "ehgembxe.cfd", lower=True),
+               _rex(r"^https?://(?:www\.)?bintv\.app/(?:watch|player|matches|match|channel|live)/[^/?#]+",
+                    re.IGNORECASE),
+           ),
+           url_proxy="url", key_name="timstreams",
+           proxy_extractor_name="timstreams"),
     _Entry("livetv", LiveTVExtractor, hosts=("livetv",), match=_sub("livetv", lower=True),
            url_proxy="livetv.sx"),
     _Entry("streamfree", StreamFreeExtractor, hosts=("streamfree", "strmfree"),
            match=_any_of(_sub("streamfree.top/player/", lower=True), _sub("strmfree.st/embed/", lower=True)),
            url_proxy="url", key_name="streamfree"),
-    _Entry("ppv", PPVExtractor, hosts=("ppv",),
-           match=_any_of(*[_host_endswith(domain) for domain in
-                           ("ppv.st", "ppv.tj", "ppvs.pk", "ppv.rw", "ppv.ms", "ppv.bi", "ppv.ug")]),
-           url_proxy="url", key_name="ppv"),
+    _Entry("ppv", PPVExtractor, hosts=("ppv", "sportontv", "reedstreams"),
+           match=_any_of(
+               *[_host_endswith(domain) for domain in
+                 ("ppv.st", "ppv.tj", "ppvs.pk", "ppv.rw", "ppv.ms", "ppv.bi", "ppv.ug")],
+               _rex(r"^https?://(?:www\.)?sportontv\.stream/(?:new3/)?player\.html", re.IGNORECASE),
+               _rex(r"^https?://(?:www\.)?reedstreams\.(?:pk|st|link|to)/(?:watch|match)/[^/?#]+", re.IGNORECASE),
+           ),
+           url_proxy="url", key_name="ppv",
+           proxy_extractor_name="ppv"),
     _Entry("abyss", AbyssExtractor,
            hosts=("abyss", "abysscdn", "hydrax", "hydraxcdn", "short.icu", "embedplayabyss", "abyssplayer", "mload"),
            match=_rex(
@@ -337,6 +352,50 @@ _ENTRIES = (
            match=_host_endswith(("partite.cc", "partite-diretta.cc")),
            url_proxy="url", host_proxy="url", key_name="partite",
            proxy_extractor_name="partite"),
+    _Entry("ondemand", OndemandExtractor, hosts=("ondemand",),
+           match=_any_of(_rex(_ONDEMAND_CHANNEL_PATTERN, re.IGNORECASE),
+                         _rex(_ONDEMAND_PLAYER_PATTERN, re.IGNORECASE)),
+           url_proxy="url", key_name="ondemand",
+           proxy_extractor_name="ondemand"),
+    _Entry("embdlol", EmbdlolExtractor,
+           hosts=("embdlol", "realembeds", "pitsport", "guidetv", "live24"),
+           match=_rex(
+               r"^https?://(?:www\.)?(?:"
+               r"(?:embdlol\.st|realembeds\.xyz)/embed/|"
+               r"pitsport\.st/programs/|"
+               r"(?:guidetv\.live|livelive24\.st)/(?:#/)?match/"
+               r")",
+               re.IGNORECASE,
+           ),
+           url_proxy="url", key_name="embdlol",
+           proxy_extractor_name="embdlol"),
+    _Entry("aurasports", AuraSportsExtractor, hosts=("aurasports", "aura", "gurux", "sportsguru"),
+           match=_any_of(
+               _rex(r"^https?://(?:www\.)?aurasports\.(?:live|xyz|biz)/event/[^/?#]+"),
+               _rex(r"^https?://(?:www\.)?gurux\.sportsguru\.st/(?:watch|embed)/[^/?#]+", re.IGNORECASE),
+           ),
+           url_proxy="url", key_name="aurasports",
+           proxy_extractor_name="aurasports"),
+    _Entry("streamultras", StreamultrasExtractor,
+           hosts=("streamultras", "streamultrashq"),
+           match=_rex(r"^https?://(?:www\.)?streamultrashq\.com/(?:live-tv/|hosting/player\.php)"),
+           url_proxy="url", key_name="streamultras",
+           proxy_extractor_name="streamultras"),
+    _Entry("futbolx", FutbolXExtractor, hosts=("futbolx", "futbol-x"),
+           match=_rex(r"^https?://(?:www\.)?futbol-x\.(?:xyz|top)/live/[^/?#]+"),
+           url_proxy="url", key_name="futbolx",
+           proxy_extractor_name="futbolx"),
+    _Entry("tvnow", TVNowExtractor, hosts=("tvnow",),
+           match=_rex(r"^https?://(?:www\.)?tvnow\.st/watch/[^/?#]+"),
+           url_proxy="url", key_name="tvnow",
+           proxy_extractor_name="tvnow"),
+    _Entry("iptvorg", IptvOrgExtractor, hosts=("iptvorg", "tvatlas", "globalfreetv"),
+           match=_any_of(
+               _rex(r"^https?://(?:www\.)?tvatlas\.app/channel/[^/?#]+", re.IGNORECASE),
+               _rex(r"^https?://(?:www\.)?globalfreetv\.com/channels/[^/?#]+", re.IGNORECASE),
+           ),
+           url_proxy="url", key_name="iptvorg",
+           proxy_extractor_name="iptvorg"),
 )
 
 _BY_NAME = {entry.name: entry for entry in _ENTRIES}

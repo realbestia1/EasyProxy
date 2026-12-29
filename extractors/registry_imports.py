@@ -64,6 +64,13 @@ _MODULES = (
     ("extractors.ppv", ("PPVExtractor",)),
     ("extractors.abyss", ("AbyssExtractor",)),
     ("extractors.partite", ("PartiteExtractor",)),
+    ("extractors.ondemand", ("OndemandExtractor",)),
+    ("extractors.embdlol", ("EmbdlolExtractor",)),
+    ("extractors.aurasports", ("AuraSportsExtractor",)),
+    ("extractors.streamultras", ("StreamultrasExtractor",)),
+    ("extractors.futbolx", ("FutbolXExtractor",)),
+    ("extractors.tvnow", ("TVNowExtractor",)),
+    ("extractors.iptvorg", ("IptvOrgExtractor",)),
 )
 
 # Stand-ins used when extractors.ads is unavailable, so the ADS pattern users

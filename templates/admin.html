@@ -1257,6 +1257,8 @@ async function initSpeedtest() {
 const EXTRACTOR_LABELS = { f16px: 'F16Px / Byse' };
 
 function extractorLabel(name) {
+    const aliases = (config && config.extractor_aliases) || {};
+    if (aliases[name]) return name + ' (' + aliases[name] + ')';
     return EXTRACTOR_LABELS[name] || name;
 }
 
@@ -1269,6 +1271,13 @@ function populateSingleExtractorSelect(availableExtractors) {
         const opt = document.createElement('option');
         opt.value = name;
         opt.textContent = extractorLabel(name);
+        sel.appendChild(opt);
+    }
+    const aliases = (config && config.extractor_aliases) || {};
+    for (const alias of Object.keys(aliases).sort((a, b) => a.localeCompare(b))) {
+        const opt = document.createElement('option');
+        opt.value = alias;
+        opt.textContent = alias + ' (' + aliases[alias] + ')';
         sel.appendChild(opt);
     }
     if (previous) sel.value = previous;
@@ -1291,8 +1300,13 @@ function setExtractorTestBusy(busy) {
 
 function extractorProxyValue(name) {
     const proxies = config.extractor_proxies || {};
+    const aliases = config.extractor_aliases || {};
     const key = String(name || '').toLowerCase();
-    const entry = proxies[name] !== undefined ? proxies[name] : proxies[key];
+    let entry = proxies[name] !== undefined ? proxies[name] : proxies[key];
+    if (entry === undefined) {
+        const canonical = aliases[name] || aliases[key];
+        if (canonical && proxies[canonical] !== undefined) entry = proxies[canonical];
+    }
     if (typeof entry === 'string') return entry;
     if (Array.isArray(entry)) {
         return entry.map(function(v) { return typeof v === 'string' ? v : (v && v.file) || ''; }).join(' ');

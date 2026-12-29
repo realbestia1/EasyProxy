@@ -51,6 +51,8 @@ class TimStreamsExtractor(BaseExtractor):
     """tim-streams.com / ehgembxe player (Node WASM-less sandbox)."""
 
     SLUG_RE = re.compile(r"/(?:watch|channel)/([^/?#]+)", re.IGNORECASE)
+    BINTV_SLUG_RE = re.compile(r"^/(?:watch|player|matches|match|channel|live)/([^/?#]+)", re.IGNORECASE)
+    BINTV_HOSTS = ("bintv.app", "www.bintv.app")
 
     def __init__(self, request_headers: dict = None, proxies: list = None, bypass_warp: bool = False):
         super().__init__(request_headers or {}, proxies, extractor_name="timstreams", bypass_warp=bypass_warp)
@@ -65,24 +67,37 @@ class TimStreamsExtractor(BaseExtractor):
         return default
 
     async def _resolve_player_url(self, url: str) -> str:
-        """tim-streams.com page URL -> ehgembxe player URL via the site API."""
-        if "tim-streams.com" not in (urlparse(url).netloc or "").lower():
+        """tim-streams.com / bintv.app page URL -> player URL via the site API."""
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        is_bintv = host in self.BINTV_HOSTS
+        if not is_bintv and "tim-streams.com" not in (parsed.netloc or "").lower():
             return url
-        match = self.SLUG_RE.search(urlparse(url).path)
-        if not match:
-            raise ExtractorError("TimStreams: channel/event slug not found in URL")
-        slug = match.group(1)
+        if is_bintv:
+            match = self.BINTV_SLUG_RE.match(parsed.path or "")
+            if not match:
+                raise ExtractorError(f"TimStreams: BINTV slug not found in URL: {url}")
+            slug = match.group(1)
+            referer = "https://www.bintv.app/"
+        else:
+            match = self.SLUG_RE.search(parsed.path)
+            if not match:
+                raise ExtractorError("TimStreams: channel/event slug not found in URL")
+            slug = match.group(1)
+            referer = url
         api = f"https://tim-streams.com/api/watch/{slug}"
         headers = {
             "User-Agent": self._request_header("User-Agent", self.base_headers["User-Agent"]),
             "Accept": "application/json",
-            "Referer": url,
+            "Referer": referer,
         }
         resp = await self._make_request(api, headers=headers, retries=3)
         payload = resp.json if resp.status == 200 else {}
         streams = ((payload.get("item") or {}).get("streams") or []) if isinstance(payload, dict) else []
         player_url = str((streams[0] or {}).get("url") or "").strip() if streams else ""
         if not player_url.startswith(("http://", "https://")):
+            if is_bintv:
+                raise ExtractorError(f"TimStreams: no BINTV player available for {slug} (HTTP {resp.status})")
             raise ExtractorError(f"TimStreams: no player available for {slug} (HTTP {resp.status})")
         logger.info("TimStreams: %s -> %s", slug, player_url[:80])
         return player_url
