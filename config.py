@@ -46,7 +46,7 @@ _SOCKET_CHECK_EXECUTOR = ThreadPoolExecutor(
 )
 
 
-APP_VERSION = "2.18.0"
+APP_VERSION = "2.18.1"
 
 
 def get_extractor_proxies(extractor_name: str) -> list:

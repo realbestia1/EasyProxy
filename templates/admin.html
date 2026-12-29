@@ -1301,16 +1301,24 @@ function extractorProxyValue(name) {
     return '';
 }
 
+function extractorErrorIs404(error) {
+    return /\bHTTP\s+404\b|\b404\s+Not\s+Found\b/i.test(String(error || ''));
+}
+
 function extractorTorHint(name) {
     const rawBind = String(config.tor_bind || '127.0.0.1:9050').trim() || '127.0.0.1:9050';
     const torBind = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawBind) ? rawBind : 'socks5h://' + rawBind;
     const hostPart = torBind.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
     const proxy = extractorProxyValue(name);
     if (proxy && (proxy.includes('9050') || proxy.includes(rawBind) || proxy.includes(hostPart))) {
-        return 'Already using a Tor proxy for this extractor; try another proxy or check the test URL.';
+        return 'Already using a Tor proxy for this extractor; try another proxy via ' +
+            '<a href="#extractor-proxies-list">Per-Extractor Proxies</a>. ' +
+            'If none works, a residential proxy may be required.';
     }
-    return 'Try using a Tor proxy for this extractor: <code>' + escHtml(torBind) +
-        '</code> (<a href="#extractor-proxies-list">Per-Extractor Proxies</a>).';
+    return 'Try a Tor proxy (<code>' + escHtml(torBind) + '</code>) or another proxy ' +
+        '(e.g. NordVPN) in ' +
+        '<a href="#extractor-proxies-list">Per-Extractor Proxies</a>. ' +
+        'If none works, a residential proxy may be required.';
 }
 
 function renderExtractorCards() {
@@ -1325,7 +1333,7 @@ function renderExtractorCards() {
         return '<div class="' + cls + '">' +
             '<div style="font-weight:600;font-size:0.8rem;margin-bottom:4px">' + icon + ' ' + escHtml(extractorLabel(r.extractor)) + '</div>' +
             detail +
-            (r.ok ? '' : '<div class="extractor-tor-hint">' + extractorTorHint(r.extractor) + '</div>') +
+            (r.ok || extractorErrorIs404(r.error) ? '' : '<div class="extractor-tor-hint">' + extractorTorHint(r.extractor) + '</div>') +
             '<button class="btn btn-sm" data-retest-extractor="' + escHtml(r.extractor) + '" onclick="retestExtractor(this.dataset.retestExtractor)" aria-label="Retest ' + escHtml(extractorLabel(r.extractor)) + '" style="margin-top:6px;padding:3px 10px;font-size:0.68rem;background:var(--surface);border:1px solid var(--border-primary);color:var(--text-secondary);white-space:nowrap">Retest</button>' +
             '</div>';
     }).join('');
