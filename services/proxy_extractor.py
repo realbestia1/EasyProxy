@@ -154,6 +154,14 @@ def _extract_backoff_active(url: str) -> bool:
     return bool(blocked_until and time.monotonic() < blocked_until)
 
 
+def _is_internal_test_request(request) -> bool:
+    """Admin extractor-test loopback probe: skip backoff/activity noise only."""
+    if request.headers.get("X-EasyProxy-Test") != "1":
+        return False
+    remote = str(getattr(request, "remote", "") or "")
+    return remote in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+
 def _instance_extract_lock(extractor) -> asyncio.Lock:
     lock = getattr(extractor, "_extract_lock", None)
     if lock is None:
@@ -240,6 +248,7 @@ class HLSProxyExtractorHandlerMixin:
             logger.warning(f"⛔ Unauthorized extractor request [{req_url}]")
             return web.Response(status=401, text="Unauthorized: Invalid API Password")
 
+        internal_test = _is_internal_test_request(request)
         bypass_warp = request.query.get("warp", "").lower() == "off"
         token = BYPASS_WARP_CONTEXT.set(bypass_warp)
         
@@ -388,7 +397,7 @@ class HLSProxyExtractorHandlerMixin:
                 pass
 
             host_param = request.query.get("host")
-            if _extract_backoff_active(url):
+            if not internal_test and _extract_backoff_active(url):
                 wait = _EXTRACT_BACKOFF_UNTIL[url] - time.monotonic()
                 logger.warning("⏸️ Extractor backoff (%.0fs left) [%s]", wait, url)
                 _activity_backoff(
@@ -401,7 +410,7 @@ class HLSProxyExtractorHandlerMixin:
                     status=503,
                     text="Extractor temporarily unavailable (backoff)",
                 )
-            activity = _activity_start(
+            activity = None if internal_test else _activity_start(
                 url,
                 host_param or "auto",
                 _config.get_client_ip(request),
@@ -742,7 +751,8 @@ class HLSProxyExtractorHandlerMixin:
                 ),
                 stream_url[:50],
             )
-            _note_extract_success(url)
+            if not internal_test:
+                _note_extract_success(url)
             return web.json_response(response_data)
 
         except Exception as e:
@@ -787,7 +797,7 @@ class HLSProxyExtractorHandlerMixin:
                 logger.info("Extractor request cancelled (client disconnected) [%s]", error_context)
                 raise
             failed = True
-            if url:
+            if url and not internal_test:
                 _note_extract_failure(url, e)
             if isinstance(e, RateLimitError):
                 logger.warning(
@@ -839,8 +849,9 @@ class HLSProxyExtractorHandlerMixin:
                 await self._close_extractor_now(extractor)
             else:
                 self._retire_extractors([extractor])
-            _activity_finish(
-                activity,
-                "cancelled" if cancelled else ("error" if failed else "ok"),
-                error_text,
-            )
+            if not internal_test:
+                _activity_finish(
+                    activity,
+                    "cancelled" if cancelled else ("error" if failed else "ok"),
+                    error_text,
+                )

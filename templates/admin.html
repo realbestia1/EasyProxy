@@ -186,6 +186,73 @@
             background: rgba(255,0,0,0.05);
             border-color: rgba(255,0,0,0.2);
         }
+        .extractor-tor-hint {
+            margin-top: 6px;
+            min-width: 0;
+            max-width: 100%;
+            color: var(--text-muted);
+            font-size: 0.7rem;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+        .extractor-tor-hint a {
+            color: var(--accent-primary);
+            text-decoration: underline;
+            text-underline-offset: 2px;
+        }
+        .extractor-tor-hint code {
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 0.68rem;
+            color: var(--text-secondary);
+            overflow-wrap: anywhere;
+        }
+        .proxy-suggest-menu {
+            position: fixed;
+            z-index: 2500;
+            display: none;
+            max-height: min(320px, 55vh);
+            overflow-y: auto;
+            padding: 4px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-primary);
+            border-radius: 10px;
+            box-shadow: var(--shadow-dark);
+            backdrop-filter: blur(20px);
+            max-width: calc(100vw - 16px);
+        }
+        .proxy-suggest-menu.show { display: block; }
+        .proxy-suggest-option {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 2px;
+            min-height: 44px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            color: var(--text-primary);
+            text-align: left;
+            word-break: break-word;
+        }
+        .proxy-suggest-option:hover,
+        .proxy-suggest-option.active {
+            background: rgba(99,102,241,0.18);
+        }
+        .proxy-suggest-label {
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            line-height: 1.25;
+        }
+        .proxy-suggest-url {
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 0.72rem;
+            color: var(--text-primary);
+            line-height: 1.35;
+            overflow-wrap: anywhere;
+            word-break: break-all;
+        }
         #extractors-test-result > div {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -196,6 +263,7 @@
         .card h2 {
             font-size: 1rem; font-weight: 700; margin-bottom: 1.25rem;
             display: flex; align-items: center; gap: 8px;
+            flex-wrap: wrap; row-gap: 6px;
         }
         .card h2 .icon {
             width: 32px; height: 32px; border-radius: 10px;
@@ -252,6 +320,21 @@
         .btn-danger { background: var(--accent-error); color: #fff; }
         .btn-danger:hover { transform: translateY(-2px); box-shadow: 0 0 20px rgba(239,68,68,0.3); }
         .btn-sm { padding: 6px 14px; font-size: 0.75rem; }
+        .reset-defaults-btn {
+            margin-left: auto;
+            flex-shrink: 0;
+            padding: 5px 10px;
+            font-size: 0.72rem;
+            font-weight: 600;
+            background: var(--surface);
+            border: 1px solid var(--border-primary);
+            color: var(--text-secondary);
+            white-space: nowrap;
+        }
+        .reset-defaults-btn:hover {
+            border-color: var(--border-accent);
+            color: var(--text-primary);
+        }
         .extractor-row {
             display: flex; gap: 8px; align-items: center;
             padding: 8px 12px; margin-bottom: 4px;
@@ -345,83 +428,6 @@
         .toast-success { background: rgba(16,185,129,0.9); color: #fff; }
         .toast-error { background: rgba(239,68,68,0.9); color: #fff; }
         .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
-        @media (max-width: 700px) {
-            .grid-2 { grid-template-columns: 1fr; }
-            .row { flex-direction: column; align-items: stretch; }
-            label { min-width: auto; }
-            .container { padding: 1rem; }
-            .speedtest-row { flex-direction: column; gap: 1rem; }
-            .speedtest-info { min-width: auto; }
-            #tunnel-card h2 { flex-wrap: wrap; row-gap: 6px; }
-            #tunnel-card h2 .icon,
-            #tunnel-card h2 .badge { flex-shrink: 0; }
-            #tunnel-card #tunnel-binary-hint {
-                flex-basis: 100%;
-                margin-left: 0 !important;
-                min-width: 0;
-                overflow-wrap: anywhere;
-            }
-            #tunnel-card .help-text {
-                width: 100%;
-                min-width: 0;
-                overflow-wrap: anywhere;
-            }
-            #tunnel-card .row label {
-                width: 100%;
-                min-width: 0;
-            }
-            #tunnel-card .row input,
-            #tunnel-card .row select,
-            #tunnel-card #tunnel-named-fields input,
-            #tunnel-card #tunnel-named-fields select {
-                flex: none;
-                width: 100%;
-                min-width: 0;
-                max-width: none !important;
-            }
-            #tunnel-card .row .btn,
-            #tunnel-card #tunnel-named-fields .btn,
-            #tunnel-card #tunnel-clear-token-btn {
-                width: 100%;
-                justify-content: center;
-            }
-            #tunnel-card .row .toggle {
-                flex: 0 0 48px;
-                width: 48px;
-                align-self: flex-start;
-            }
-            #tunnel-card .tunnel-url-box {
-                align-items: stretch;
-                flex-direction: column;
-            }
-            #tunnel-card .tunnel-url-code {
-                flex: 1 1 100%;
-                width: 100%;
-                min-width: 0;
-                max-width: 100%;
-            }
-            #tunnel-card .tunnel-url-box .btn {
-                flex: 1 1 auto;
-                width: 100%;
-                justify-content: center;
-            }
-            #tunnel-card .tunnel-warning,
-            #tunnel-card .tunnel-logs,
-            #tunnel-card .tunnel-warning span {
-                max-width: 100%;
-                min-width: 0;
-                overflow-wrap: anywhere;
-            }
-            #single-extractor-select,
-            #single-extractor-url,
-            #single-extractor-test-btn {
-                flex: 1 1 100%;
-                width: 100%;
-                min-width: 0;
-                max-width: none !important;
-            }
-            #single-extractor-test-btn { justify-content: center; }
-        }
         ::-webkit-scrollbar { width: 8px; }
         ::-webkit-scrollbar-track { background: var(--bg-secondary); }
         ::-webkit-scrollbar-thumb { background: var(--surface-elevated); border-radius: 4px; }
@@ -434,6 +440,327 @@
             background: var(--surface-glass); padding: 4px 14px;
             border-radius: 20px; border: 1px solid var(--border-primary);
             margin-top: 0.75rem;
+        }
+
+        @media (max-width: 700px) {
+            .container {
+                width: 100%;
+                max-width: 100%;
+                padding: 0.75rem 0.75rem 1.5rem;
+            }
+            .page-header {
+                padding-top: 0.5rem;
+                margin-bottom: 1rem;
+            }
+            .page-header h1 { line-height: 1.15; }
+            .subtitle { line-height: 1.45; overflow-wrap: anywhere; }
+            .hero-badge { margin-bottom: 1rem; }
+            .page-header > div[style*="display: flex"] {
+                width: 100%;
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px !important;
+            }
+            .page-header > div[style*="display: flex"] > .btn,
+            .page-header > div[style*="display: flex"] > label.btn {
+                width: 100%;
+                margin: 0;
+                flex: 1 1 auto;
+            }
+            .grid-2 {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 0;
+                min-width: 0;
+            }
+            .card {
+                min-width: 0;
+                max-width: 100%;
+                padding: 1rem;
+                margin-bottom: 0.85rem;
+            }
+            .card h2 {
+                flex-wrap: wrap;
+                align-items: flex-start;
+                row-gap: 6px;
+                margin-bottom: 0.9rem;
+                line-height: 1.35;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+            .card h2 .icon,
+            .card h2 .badge { flex-shrink: 0; }
+            .card h2 .status,
+            .card h2 #warp-ip {
+                margin-left: 0 !important;
+                min-width: 0;
+                max-width: 100%;
+                overflow-wrap: anywhere;
+            }
+            .resource-grid {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 0.75rem;
+            }
+            .resource-item { min-width: 0; }
+            .resource-header { gap: 8px; flex-wrap: wrap; }
+            .resource-val { flex-shrink: 0; }
+            .speedtest-row {
+                flex-direction: column;
+                gap: 1rem;
+                min-width: 0;
+            }
+            .speedtest-info {
+                min-width: 0;
+                width: 100%;
+            }
+            .speedtest-info .btn {
+                width: 100%;
+                justify-content: center;
+            }
+            .speedtest-results,
+            #extractors-test-result {
+                width: 100%;
+                min-width: 0;
+                max-width: 100%;
+            }
+            .speedtest-results > div,
+            #extractors-test-result > div {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr);
+                gap: 8px;
+                width: 100%;
+                min-width: 0;
+            }
+            .speedtest-card,
+            #extractors-test-result .speedtest-card {
+                width: 100%;
+                min-width: 0;
+                max-width: 100%;
+                flex: none;
+                padding: 10px 12px;
+                word-break: break-word;
+                overflow-wrap: anywhere;
+            }
+            .extractor-tor-hint {
+                font-size: 0.75rem;
+                line-height: 1.5;
+            }
+            .proxy-suggest-menu {
+                max-height: 55vh;
+                max-width: calc(100vw - 16px);
+            }
+            .proxy-suggest-option {
+                min-height: 48px;
+                padding: 8px 10px;
+            }
+            #extractors-test-result .speedtest-card .btn {
+                width: 100%;
+                min-height: 44px;
+                margin-top: 8px !important;
+                padding: 10px 12px !important;
+                font-size: 0.8rem !important;
+                justify-content: center;
+                white-space: normal;
+            }
+            .row {
+                flex-direction: column;
+                flex-wrap: nowrap;
+                align-items: stretch;
+                gap: 8px;
+                min-width: 0;
+                margin-bottom: 0.875rem;
+            }
+            .row > * {
+                min-width: 0;
+                max-width: 100%;
+            }
+            label,
+            .row label {
+                width: 100%;
+                min-width: 0;
+                max-width: 100%;
+                line-height: 1.4;
+                overflow-wrap: anywhere;
+            }
+            input[type="text"],
+            input[type="password"],
+            input[type="number"],
+            input[type="search"],
+            input[type="url"],
+            input[type="email"],
+            input[type="tel"],
+            select,
+            textarea {
+                flex: none;
+                width: 100%;
+                min-width: 0;
+                max-width: 100% !important;
+                min-height: 44px;
+                padding: 10px 12px;
+                font-size: 16px;
+            }
+            textarea { min-height: 96px; }
+            .row .toggle {
+                flex: 0 0 auto;
+                width: 48px;
+                height: 26px;
+                align-self: flex-start;
+            }
+            .row .badge {
+                align-self: flex-start;
+                width: auto;
+                max-width: 100%;
+            }
+            .help-text,
+            .row .help-text {
+                width: 100%;
+                min-width: 0;
+                max-width: 100%;
+                margin-left: 0 !important;
+                line-height: 1.5;
+                overflow-wrap: anywhere;
+            }
+            .help-text code,
+            label code {
+                overflow-wrap: anywhere;
+                word-break: break-word;
+            }
+            .status {
+                min-width: 0;
+                max-width: 100%;
+                overflow-wrap: anywhere;
+            }
+            .btn,
+            .btn-sm {
+                min-height: 44px;
+                padding: 10px 14px;
+                font-size: 0.85rem;
+                line-height: 1.2;
+                justify-content: center;
+                text-align: center;
+                white-space: normal;
+                max-width: 100%;
+            }
+            .btn-sm { font-size: 0.82rem; }
+            .row .btn,
+            .card > .btn,
+            .add-row .btn,
+            .extractor-row .btn,
+            .tunnel-url-box .btn {
+                width: 100%;
+                justify-content: center;
+                margin-left: 0 !important;
+            }
+            .add-row {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+                width: 100%;
+                min-width: 0;
+            }
+            .add-row > *,
+            .add-row input,
+            .add-row select,
+            .add-row textarea,
+            .add-row span.btn {
+                flex: none;
+                width: 100%;
+                min-width: 0 !important;
+                max-width: 100% !important;
+            }
+            .extractor-row {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+                min-width: 0;
+                padding: 10px;
+            }
+            .extractor-row .name {
+                width: 100%;
+                min-width: 0;
+                max-width: 100%;
+                overflow-wrap: anywhere;
+                line-height: 1.35;
+            }
+            .extractor-row > span:not(.name) {
+                align-self: flex-start;
+                flex: 0 1 auto !important;
+                min-width: 0;
+                max-width: 100%;
+                overflow-wrap: anywhere;
+            }
+            .extractor-row input {
+                flex: none;
+                width: 100%;
+                min-width: 0;
+                max-width: 100% !important;
+            }
+            #warp-off-list,
+            #proxy-off-list,
+            #max-res-list {
+                gap: 8px !important;
+                width: 100%;
+                min-width: 0;
+            }
+            .warp-off-chip {
+                min-width: 0;
+                min-height: 42px;
+                max-width: 100%;
+                padding: 8px 12px;
+                gap: 6px;
+                font-size: 0.78rem;
+                line-height: 1.2;
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
+            .card h2 .reset-defaults-btn {
+                width: 100%;
+                flex: 1 1 100%;
+                margin-left: 0;
+                min-height: 44px;
+                white-space: normal;
+                justify-content: center;
+            }
+            #tunnel-card h2 #tunnel-binary-hint {
+                flex-basis: 100%;
+                margin-left: 0 !important;
+                min-width: 0;
+                max-width: 100%;
+                overflow-wrap: anywhere;
+            }
+            .tunnel-url-box {
+                align-items: stretch;
+                flex-direction: column;
+            }
+            .tunnel-url-code {
+                flex: none;
+                width: 100%;
+                min-width: 0;
+                max-width: 100%;
+            }
+            .tunnel-warning,
+            .tunnel-logs,
+            .tunnel-warning span {
+                max-width: 100%;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+            .card > div[style*="overflow-x:auto"] {
+                max-width: 100%;
+                min-width: 0;
+                overflow-x: auto !important;
+                -webkit-overflow-scrolling: touch;
+            }
+            .card table { min-width: 640px; }
+            .toast {
+                left: 12px;
+                right: 12px;
+                bottom: 16px;
+                max-width: none;
+                padding: 12px 16px;
+                text-align: center;
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
         }
 
     </style>
@@ -647,7 +974,7 @@
 
         <!-- WARP Off per Extractor -->
         <div class="card card-wide">
-            <h2><span class="icon">🚫</span> WARP Off per Extractor</h2>
+            <h2><span class="icon">🚫</span> WARP Off per Extractor <button type="button" class="btn btn-sm reset-defaults-btn" data-section="warp_off" data-reset-section="warp_off" data-reset-label="WARP Off per Extractor" aria-label="Reset WARP Off per Extractor to defaults" onclick="resetSectionDefaults(this.dataset.resetSection, this.dataset.resetLabel)">Reset to default</button></h2>
             <p class="help-text">Toggle WARP off for specific extractors</p>
             <div id="warp-off-list" style="display:flex;flex-wrap:wrap;gap:6px"></div>
         </div>
@@ -962,6 +1289,30 @@ function setExtractorTestBusy(busy) {
     });
 }
 
+function extractorProxyValue(name) {
+    const proxies = config.extractor_proxies || {};
+    const key = String(name || '').toLowerCase();
+    const entry = proxies[name] !== undefined ? proxies[name] : proxies[key];
+    if (typeof entry === 'string') return entry;
+    if (Array.isArray(entry)) {
+        return entry.map(function(v) { return typeof v === 'string' ? v : (v && v.file) || ''; }).join(' ');
+    }
+    if (entry && typeof entry === 'object') return String(entry.file || entry.proxy || '');
+    return '';
+}
+
+function extractorTorHint(name) {
+    const rawBind = String(config.tor_bind || '127.0.0.1:9050').trim() || '127.0.0.1:9050';
+    const torBind = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawBind) ? rawBind : 'socks5h://' + rawBind;
+    const hostPart = torBind.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    const proxy = extractorProxyValue(name);
+    if (proxy && (proxy.includes('9050') || proxy.includes(rawBind) || proxy.includes(hostPart))) {
+        return 'Already using a Tor proxy for this extractor; try another proxy or check the test URL.';
+    }
+    return 'Try using a Tor proxy for this extractor: <code>' + escHtml(torBind) +
+        '</code> (<a href="#extractor-proxies-list">Per-Extractor Proxies</a>).';
+}
+
 function renderExtractorCards() {
     const result = document.getElementById('extractors-test-result');
     const rows = Object.keys(extractorResultMap).map(function(name) {
@@ -974,6 +1325,7 @@ function renderExtractorCards() {
         return '<div class="' + cls + '">' +
             '<div style="font-weight:600;font-size:0.8rem;margin-bottom:4px">' + icon + ' ' + escHtml(extractorLabel(r.extractor)) + '</div>' +
             detail +
+            (r.ok ? '' : '<div class="extractor-tor-hint">' + extractorTorHint(r.extractor) + '</div>') +
             '<button class="btn btn-sm" data-retest-extractor="' + escHtml(r.extractor) + '" onclick="retestExtractor(this.dataset.retestExtractor)" aria-label="Retest ' + escHtml(extractorLabel(r.extractor)) + '" style="margin-top:6px;padding:3px 10px;font-size:0.68rem;background:var(--surface);border:1px solid var(--border-primary);color:var(--text-secondary);white-space:nowrap">Retest</button>' +
             '</div>';
     }).join('');
@@ -1371,6 +1723,30 @@ async function saveField(key, value) {
     });
     if (resp.ok) { config[key] = value; toast('✓ Saved: ' + humanizeKey(key)); }
     else { toast('✗ Failed: ' + humanizeKey(key), 'error'); }
+}
+
+async function resetSectionDefaults(section, label) {
+    if (!section) return;
+    const name = label || section;
+    if (!confirm('Reset ' + name + ' settings to default?')) return;
+    const btn = document.querySelector('.reset-defaults-btn[data-section="' + section + '"]');
+    if (btn) btn.disabled = true;
+    try {
+        const resp = await fetch(withAdminQuery('/api/admin/config/reset'), {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({section: section})
+        });
+        const data = await resp.json().catch(function() { return {}; });
+        if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        toast(name + ' reset to defaults');
+        await loadConfig();
+        await refreshTunnelStatus();
+    } catch (e) {
+        toast('Reset failed: ' + e.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
 function toggleExtractorProxyMode() {
@@ -2025,6 +2401,405 @@ async function checkOrApplyUpdate() {
         btn.innerHTML = oldText;
     }
 }
+
+// Quick-select proxy suggestions for admin proxy URL inputs.
+(function initProxyQuickSelect() {
+    const HISTORY_KEY = 'easyproxy:proxy-history';
+    const MAX_HISTORY = 10;
+    const INPUT_SELECTOR = '#new-extractor-proxy, #new-route-proxy, #global-proxy, .extractor-row input';
+    let menu = null;
+    let activeInput = null;
+    let currentOptions = [];
+    let optionEls = [];
+    let activeIndex = -1;
+    let openedScrollX = 0;
+    let openedScrollY = 0;
+    let suppressFocusOpen = false;
+
+    function isProxyInput(el) {
+        if (!el || el.tagName !== 'INPUT') return false;
+        const type = (el.getAttribute('type') || 'text').toLowerCase();
+        if (type !== 'text' && type !== 'url' && type !== 'search') return false;
+        try { return el.matches(INPUT_SELECTOR); } catch (e) { return false; }
+    }
+
+    function normalizeBind(value, fallback) {
+        const raw = String(value || fallback).trim() || fallback;
+        return /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'socks5h://' + raw;
+    }
+
+    function isProxyLike(value) {
+        const v = String(value || '').trim();
+        if (!v || /[\s,]/.test(v)) return false;
+        return /^[a-z][a-z0-9+.-]*:\/\//i.test(v) || /:\d+(?:\/|$)/.test(v);
+    }
+
+    function proxyHistoryLoad() {
+        try {
+            const raw = localStorage.getItem(HISTORY_KEY);
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed)) return [];
+            return parsed.filter(function(v) { return typeof v === 'string' && v.trim(); }).slice(0, MAX_HISTORY);
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function proxyHistorySave(list) {
+        try {
+            localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
+        } catch (e) {}
+    }
+
+    function pushProxyHistory(values) {
+        let history = proxyHistoryLoad();
+        (values || []).forEach(function(url) {
+            const value = String(url || '').trim();
+            if (!value) return;
+            history = history.filter(function(h) { return h.toLowerCase() !== value.toLowerCase(); });
+            history.unshift(value);
+        });
+        proxyHistorySave(history.slice(0, MAX_HISTORY));
+    }
+
+    function recordProxyHistory(value) {
+        const parts = String(value || '').split(',').map(function(s) { return s.trim(); }).filter(isProxyLike);
+        if (parts.length) pushProxyHistory(parts);
+    }
+
+    function collectProxySuggestions(query) {
+        const entries = [];
+        const seen = new Set();
+        function add(url, label) {
+            const value = String(url || '').trim();
+            if (!value) return;
+            const key = value.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            entries.push({ url: value, label: label });
+        }
+        add(normalizeBind(config.tor_bind, '127.0.0.1:9050'), 'Tor proxy');
+        add(normalizeBind(config.nordvpn_bind, '127.0.0.1:1081'), 'NordVPN');
+        add(normalizeBind(config.wg_custom_bind, '127.0.0.1:1082'), 'Custom WireGuard');
+        proxyHistoryLoad().forEach(function(url) { add(url, 'Recent'); });
+        const proxies = config.extractor_proxies || {};
+        Object.keys(proxies).forEach(function(name) {
+            const entry = proxies[name];
+            if (typeof entry === 'string') {
+                add(entry, 'Configured proxy');
+            } else if (Array.isArray(entry)) {
+                entry.forEach(function(value) {
+                    if (typeof value === 'string') add(value, 'Configured proxy');
+                });
+            }
+        });
+        (config.transport_routes || []).forEach(function(route) {
+            if (route && typeof route.proxy === 'string') add(route.proxy, 'Configured proxy');
+        });
+        (config.global_proxies || []).forEach(function(proxy) {
+            if (typeof proxy === 'string') add(proxy, 'Configured proxy');
+        });
+        const q = String(query || '').trim().toLowerCase();
+        if (!q) return entries;
+        return entries.filter(function(item) {
+            return item.label.toLowerCase().includes(q) || item.url.toLowerCase().includes(q);
+        });
+    }
+
+    function proxyInputQuery(input) {
+        const value = input && typeof input.value === 'string' ? input.value : '';
+        if (input && input.id === 'global-proxy' && value.includes(',')) {
+            return value.slice(value.lastIndexOf(',') + 1).trim();
+        }
+        return value.trim();
+    }
+
+    function setupProxyInput(input) {
+        if (!input) return;
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('aria-autocomplete', 'list');
+        input.setAttribute('aria-haspopup', 'listbox');
+        input.setAttribute('aria-controls', 'proxy-suggest-menu');
+        input.setAttribute('aria-expanded', 'false');
+    }
+
+    function focusProxyInput(input) {
+        if (!input) return;
+        suppressFocusOpen = true;
+        try { input.focus(); } catch (e) {}
+        suppressFocusOpen = false;
+    }
+
+    function keepInputFocus(e) {
+        e.preventDefault();
+    }
+
+    function ensureMenu() {
+        if (menu) return menu;
+        menu = document.createElement('div');
+        menu.id = 'proxy-suggest-menu';
+        menu.className = 'proxy-suggest-menu';
+        menu.setAttribute('role', 'listbox');
+        menu.setAttribute('aria-label', 'Proxy suggestions');
+        menu.addEventListener('pointerdown', keepInputFocus);
+        menu.addEventListener('mousedown', keepInputFocus);
+        menu.addEventListener('click', function(e) {
+            e.stopPropagation();
+            const option = e.target.closest && e.target.closest('.proxy-suggest-option');
+            if (!option || !menu.contains(option)) return;
+            const index = Number(option.dataset.index);
+            if (!Number.isNaN(index)) selectProxyOption(index);
+        });
+        menu.addEventListener('mouseover', function(e) {
+            const option = e.target.closest && e.target.closest('.proxy-suggest-option');
+            if (!option || !menu.contains(option)) return;
+            const index = Number(option.dataset.index);
+            if (!Number.isNaN(index) && index !== activeIndex) setProxyActive(index);
+        });
+        document.body.appendChild(menu);
+        return menu;
+    }
+
+    function setProxyActive(index) {
+        activeIndex = index;
+        optionEls.forEach(function(el, i) {
+            const isActive = i === index;
+            el.classList.toggle('active', isActive);
+            el.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+        if (activeInput) {
+            if (index >= 0 && optionEls[index]) {
+                activeInput.setAttribute('aria-activedescendant', optionEls[index].id);
+            } else {
+                activeInput.removeAttribute('aria-activedescendant');
+            }
+        }
+        const option = optionEls[index];
+        if (option && menu) {
+            const top = option.offsetTop;
+            const bottom = top + option.offsetHeight;
+            if (top < menu.scrollTop) menu.scrollTop = top;
+            else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+        }
+    }
+
+    function moveProxyActive(delta) {
+        const count = currentOptions.length;
+        if (!count) return;
+        if (activeIndex < 0) activeIndex = delta > 0 ? 0 : count - 1;
+        else activeIndex = (activeIndex + delta + count) % count;
+        setProxyActive(activeIndex);
+    }
+
+    function positionProxyMenu() {
+        if (!menu || !activeInput) return;
+        const rect = activeInput.getBoundingClientRect();
+        const margin = 8;
+        const viewportW = window.innerWidth || document.documentElement.clientWidth || 320;
+        const viewportH = window.innerHeight || document.documentElement.clientHeight || 480;
+        const width = Math.min(rect.width || 220, viewportW - margin * 2);
+        let left = rect.left;
+        if (left + width > viewportW - margin) left = viewportW - margin - width;
+        if (left < margin) left = margin;
+        menu.style.left = left + 'px';
+        menu.style.width = Math.max(0, width) + 'px';
+        menu.style.top = '0px';
+        const menuHeight = menu.offsetHeight || 0;
+        const gap = 4;
+        let top = rect.bottom + gap;
+        if (top + menuHeight > viewportH - margin && rect.top - gap - menuHeight >= margin) {
+            top = rect.top - gap - menuHeight;
+        }
+        if (top + menuHeight > viewportH - margin) {
+            top = Math.max(margin, viewportH - margin - menuHeight);
+        }
+        menu.style.top = top + 'px';
+    }
+
+    function closeProxyMenu() {
+        if (activeInput) {
+            activeInput.setAttribute('aria-expanded', 'false');
+            activeInput.removeAttribute('aria-activedescendant');
+        }
+        if (menu) {
+            menu.classList.remove('show');
+            menu.innerHTML = '';
+        }
+        activeInput = null;
+        currentOptions = [];
+        optionEls = [];
+        activeIndex = -1;
+    }
+
+    function renderProxyList() {
+        if (!menu || !activeInput) return;
+        const input = activeInput;
+        currentOptions = collectProxySuggestions(proxyInputQuery(input));
+        optionEls = [];
+        activeIndex = -1;
+        menu.innerHTML = '';
+        if (!currentOptions.length) {
+            closeProxyMenu();
+            return;
+        }
+        currentOptions.forEach(function(item, index) {
+            const option = document.createElement('div');
+            option.className = 'proxy-suggest-option';
+            option.id = 'proxy-suggest-option-' + index;
+            option.setAttribute('role', 'option');
+            option.setAttribute('aria-selected', 'false');
+            option.dataset.index = String(index);
+            const label = document.createElement('span');
+            label.className = 'proxy-suggest-label';
+            label.textContent = item.label;
+            const url = document.createElement('span');
+            url.className = 'proxy-suggest-url';
+            url.textContent = item.url;
+            option.appendChild(label);
+            option.appendChild(url);
+            menu.appendChild(option);
+            optionEls.push(option);
+        });
+        menu.classList.add('show');
+        input.setAttribute('aria-expanded', 'true');
+        input.removeAttribute('aria-activedescendant');
+        positionProxyMenu();
+    }
+
+    function selectProxyOption(index) {
+        const item = currentOptions[index];
+        if (!item) return;
+        applyProxyValue(activeInput, item.url);
+    }
+
+    function applyProxyValue(input, value) {
+        if (!input) return;
+        const trimmed = String(value || '').trim();
+        if (!trimmed) return;
+        const dispatchesChange = input.id === 'global-proxy' ||
+            Boolean(input.matches && input.matches('.extractor-row input'));
+        if (input.id === 'global-proxy') {
+            const current = input.value.trim();
+            if (!current) {
+                input.value = trimmed;
+            } else {
+                const parts = current.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+                if (!parts.includes(trimmed)) parts.push(trimmed);
+                input.value = parts.join(', ');
+            }
+        } else {
+            input.value = trimmed;
+        }
+        if (dispatchesChange) {
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (!dispatchesChange) recordProxyHistory(trimmed);
+        closeProxyMenu();
+        focusProxyInput(input);
+    }
+
+    function openProxyMenu(input) {
+        if (!isProxyInput(input)) return;
+        ensureMenu();
+        if (activeInput && activeInput !== input) {
+            activeInput.setAttribute('aria-expanded', 'false');
+            activeInput.removeAttribute('aria-activedescendant');
+        }
+        setupProxyInput(input);
+        activeInput = input;
+        openedScrollX = window.scrollX || 0;
+        openedScrollY = window.scrollY || 0;
+        renderProxyList();
+    }
+
+    document.addEventListener('focusin', function(e) {
+        if (isProxyInput(e.target)) {
+            if (suppressFocusOpen) return;
+            setupProxyInput(e.target);
+            openProxyMenu(e.target);
+        } else if (menu && menu.classList.contains('show') && !menu.contains(e.target)) {
+            closeProxyMenu();
+        }
+    });
+
+    document.addEventListener('click', function(e) {
+        if (isProxyInput(e.target)) {
+            openProxyMenu(e.target);
+            return;
+        }
+        if (menu && menu.classList.contains('show') && e.target !== activeInput && !menu.contains(e.target)) {
+            closeProxyMenu();
+        }
+    });
+
+    document.addEventListener('input', function(e) {
+        if (!isProxyInput(e.target)) return;
+        if (!menu || !menu.classList.contains('show') || activeInput !== e.target) {
+            openProxyMenu(e.target);
+        } else {
+            renderProxyList();
+        }
+    });
+
+    document.addEventListener('change', function(e) {
+        if (isProxyInput(e.target)) recordProxyHistory(e.target.value);
+    });
+
+    document.addEventListener('keydown', function(e) {
+        if (!menu || !menu.classList.contains('show')) return;
+        if (!activeInput || e.target !== activeInput) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            moveProxyActive(1);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            moveProxyActive(-1);
+        } else if (e.key === 'Enter') {
+            if (activeIndex >= 0 && currentOptions[activeIndex]) {
+                e.preventDefault();
+                selectProxyOption(activeIndex);
+            }
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeProxyMenu();
+        } else if (e.key === 'Tab') {
+            closeProxyMenu();
+        }
+    });
+
+    document.addEventListener('focusout', function(e) {
+        if (!menu || !menu.classList.contains('show')) return;
+        if (e.target !== activeInput && !menu.contains(e.target)) return;
+        const next = e.relatedTarget;
+        if (next && menu.contains(next)) return;
+        closeProxyMenu();
+    });
+
+    function onOutsidePointer(e) {
+        if (!menu || !menu.classList.contains('show')) return;
+        if (e.target === activeInput) return;
+        if (menu.contains(e.target)) return;
+        closeProxyMenu();
+    }
+
+    document.addEventListener('pointerdown', onOutsidePointer, true);
+    document.addEventListener('mousedown', onOutsidePointer, true);
+
+    window.addEventListener('resize', closeProxyMenu);
+    window.addEventListener('scroll', function(e) {
+        if (!menu || !menu.classList.contains('show')) return;
+        if (e.target && e.target.nodeType && menu.contains(e.target)) return;
+        if ((window.scrollX || 0) === openedScrollX && (window.scrollY || 0) === openedScrollY) return;
+        closeProxyMenu();
+    }, true);
+
+    ensureMenu();
+    document.querySelectorAll(INPUT_SELECTOR).forEach(function(input) {
+        if (isProxyInput(input)) setupProxyInput(input);
+    });
+})();
+
 </script>
 <script src="/static/ep-particles.js?v={{APP_VERSION}}"></script>
 <script src="/static/ep-nav.js?v={{APP_VERSION}}"></script>
