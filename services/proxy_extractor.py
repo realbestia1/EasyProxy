@@ -322,6 +322,8 @@ class HLSProxyExtractorHandlerMixin:
                         "streamwish",
                         "streamhg",
                         "supervideo",
+                        "dlstreams",
+                        "ntv (dlstreams)",
                         "dropload",
                         "uqload",
                         "vidmoly",

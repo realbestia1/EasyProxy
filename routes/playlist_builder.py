@@ -164,6 +164,9 @@ class PlaylistBuilder:
                 elif re.search(r'https?://(?:www\.)?futbol-x\.(?:xyz|top)/live/', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=futbolx&redirect_stream=true&d={encoded_url}"
+                elif re.search(r'https?://(?:www\.)?(?:ntv\.st|ntv\.cx|ntvs\.cx|ntvstream\.top|ntvx\.link)/(?:channel|watch|embed)', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
+                    encoded_url = urllib.parse.quote(logical_line, safe='')
+                    processed_url_content = f"{base_url}/extractor/video.m3u8?host=dlstreams&redirect_stream=true&d={encoded_url}"
                 elif re.search(r'https?://(?:www\.)?tvnow\.st/watch/', logical_line, re.IGNORECASE) and '/extractor/' not in logical_line:
                     encoded_url = urllib.parse.quote(logical_line, safe='')
                     processed_url_content = f"{base_url}/extractor/video.m3u8?host=tvnow&redirect_stream=true&d={encoded_url}"

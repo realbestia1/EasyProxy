@@ -40,7 +40,7 @@ _CONFIG_RESET_SECTIONS = {
 
 # Site aliases exposed in UI/single-extractor test; canonical comes from the registry.
 _UI_EXTRACTOR_ALIASES = (
-    "bintv", "sportontv", "reedstreams", "gurux",
+    "ntv", "bintv", "sportontv", "reedstreams", "gurux",
     "pitsport", "guidetv", "live24", "realembeds",
     "tvatlas", "globalfreetv", "byse",
 )

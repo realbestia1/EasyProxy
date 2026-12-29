@@ -1,3 +1,4 @@
+import html as _html
 import logging
 import os
 import re
@@ -30,6 +31,61 @@ from extractors.base import BaseExtractor, ExtractorError
 from extractors import dlstreams_embed
 
 logger = logging.getLogger(__name__)
+
+_NTV_HOSTS = frozenset({"ntv.st", "ntv.cx", "ntvs.cx", "ntvstream.top", "ntvx.link"})
+_NTV_PAGE_RE = re.compile(r"^/(?:channel|watch)(?:/|$)", re.IGNORECASE)
+_NTV_EMBED_RE = re.compile(r"^/embed(?:/|$)", re.IGNORECASE)
+_NTV_PREMIUM_RE = re.compile(r"premiumtv/ntv\.php\?id=(\d+)", re.IGNORECASE)
+
+
+def _is_ntv_url(url: str) -> bool:
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if host not in _NTV_HOSTS:
+        return False
+    path = parsed.path or ""
+    return bool(_NTV_PAGE_RE.match(path) or _NTV_EMBED_RE.match(path))
+
+
+def _ntv_embed_from_page(page_html: str, page_url: str) -> str:
+    raw = ""
+    if BeautifulSoup:
+        try:
+            soup = BeautifulSoup(page_html, "html.parser")
+            script = soup.find("script", attrs={"data-page": "app"})
+            if script is not None:
+                raw = script.string or script.get_text() or ""
+        except Exception:
+            raw = ""
+    if not raw:
+        match = re.search(
+            r"<script[^>]*data-page=[\"']app[\"'][^>]*>(.*?)</script>",
+            page_html or "",
+            re.IGNORECASE | re.DOTALL,
+        )
+        if match:
+            raw = match.group(1)
+    if not raw:
+        return ""
+    try:
+        payload = json.loads(raw.strip())
+    except (TypeError, ValueError):
+        try:
+            payload = json.loads(_html.unescape(raw.strip()))
+        except (TypeError, ValueError):
+            return ""
+    props = payload.get("props") if isinstance(payload, dict) else None
+    embed = str(props.get("embedUrl") or "").strip() if isinstance(props, dict) else ""
+    if not embed:
+        return ""
+    parsed_page = urlparse(page_url)
+    origin = f"{parsed_page.scheme}://{parsed_page.netloc}"
+    return urljoin(origin + "/", embed)
 
 # A valid TS container can still carry an undecodable video track (dlive.sx
 # Player 2: green/black picture, working audio). Decode one frame with the
@@ -1174,7 +1230,64 @@ class DLStreamsExtractor(BaseExtractor):
         self.last_used_proxy = default_proxy
         return default_session
 
-    async def _extract_directly(self, url: str, channel_id: str) -> Dict[str, Any] | None:
+    async def _resolve_ntv_entry(self, url: str) -> tuple[str, str, str]:
+        """Resolve an NTV page/embed URL -> (embed_url, "ntv<id>", page_url)."""
+        page_url = url
+        parsed = urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        html_headers = {
+            "User-Agent": self.base_headers["User-Agent"],
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        }
+        session = await self._get_session(url)
+        if _NTV_EMBED_RE.match(parsed.path or ""):
+            embed_url = url
+        else:
+            headers = {**html_headers, "Referer": f"{origin}/"}
+            try:
+                status, page_html = await _fetch_stream_page(
+                    session, url, headers, self.CANDIDATE_TIMEOUT_SECONDS
+                )
+            except Exception as exc:
+                raise ExtractorError(f"DLStreams NTV: page request failed: {exc}") from exc
+            if status != 200:
+                raise ExtractorError(f"DLStreams NTV: page returned HTTP {status}")
+            embed_url = _ntv_embed_from_page(page_html, url)
+            if not embed_url:
+                raise ExtractorError("DLStreams NTV: embedUrl not found in page JSON")
+        embed_headers = {**html_headers, "Referer": page_url}
+        try:
+            status, embed_html = await _fetch_stream_page(
+                session, embed_url, embed_headers, self.CANDIDATE_TIMEOUT_SECONDS
+            )
+        except Exception as exc:
+            raise ExtractorError(f"DLStreams NTV: embed request failed: {exc}") from exc
+        if status != 200:
+            raise ExtractorError(f"DLStreams NTV: embed page returned HTTP {status}")
+        match = _NTV_PREMIUM_RE.search(embed_html or "")
+        if not match:
+            iframe_tag = re.search(
+                r"<iframe[^>]*id=[\"']streamIframe[\"'][^>]*>",
+                embed_html or "",
+                re.IGNORECASE,
+            )
+            if iframe_tag:
+                src_match = re.search(
+                    r"src=[\"']([^\"']+)[\"']", iframe_tag.group(0), re.IGNORECASE
+                )
+                if src_match:
+                    match = re.search(r"id=(\d+)", src_match.group(1), re.IGNORECASE)
+        if not match:
+            raise ExtractorError("DLStreams NTV: premium iframe id not found in embed page")
+        channel_id = f"ntv{match.group(1)}"
+        logger.debug("DLStreams NTV: %s -> %s (%s)", url, embed_url, channel_id)
+        return embed_url, channel_id, page_url
+
+    async def _extract_directly(
+        self, url: str, channel_id: str,
+        player_urls_override: list[str] | None = None,
+        page_referer: str | None = None,
+    ) -> Dict[str, Any] | None:
         """Fast path direct HTTP M3U8 extraction."""
         self._sync_entry_origin_from_url(url)
         entry_session = await self._get_session(url)
@@ -1203,7 +1316,10 @@ class DLStreamsExtractor(BaseExtractor):
         # watch page is not evidence. Try players in order, Player 1 first.
         # Every candidate gets the one-frame video decode probe, so a broken
         # video track is skipped even when its TS container is valid.
-        player_urls = self._prioritize_player_urls(channel_id, requested_url=url)
+        if player_urls_override:
+            player_urls = list(player_urls_override)
+        else:
+            player_urls = self._prioritize_player_urls(channel_id, requested_url=url)
         # Alive but delayed or stuttering players: kept to fall back on the best.
         fallback = None
         # One short reason per failed player, surfaced in a single warning
@@ -1250,7 +1366,7 @@ class DLStreamsExtractor(BaseExtractor):
             try:
                 headers = {
                     "User-Agent": self.base_headers["User-Agent"],
-                    "Referer": url,
+                    "Referer": page_referer or url,
                     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"
                 }
                 
@@ -1616,10 +1732,21 @@ class DLStreamsExtractor(BaseExtractor):
 
     async def extract(self, url: str, **kwargs) -> Dict[str, Any]:
         """Extracts the M3U8 URL and headers bypassing the public watch page."""
-        self._sync_entry_origin_from_url(url)
         self._apply_routing_kwargs(url, kwargs)
-        channel_id = self._extract_channel_id(url)
-        requested_player = urlparse(url)._replace(query="", fragment="").geturl()
+        extra_kwargs: dict[str, Any] = {}
+        if _is_ntv_url(url):
+            embed_url, channel_id, page_url = await self._resolve_ntv_entry(url)
+            self._sync_entry_origin_from_url(embed_url)
+            url = embed_url
+            requested_player = urlparse(url)._replace(query="", fragment="").geturl()
+            extra_kwargs = {
+                "player_urls_override": [embed_url],
+                "page_referer": page_url,
+            }
+        else:
+            self._sync_entry_origin_from_url(url)
+            channel_id = self._extract_channel_id(url)
+            requested_player = urlparse(url)._replace(query="", fragment="").geturl()
         req_mode = (
             requested_player if requested_player in self._build_player_urls(channel_id)
             else "default"
@@ -1631,7 +1758,9 @@ class DLStreamsExtractor(BaseExtractor):
             logger.debug("DLStreams: waiting for in-flight extraction of %s", channel_key)
             result = await existing_task
         else:
-            task = asyncio.create_task(self._extract_impl(url, channel_id=channel_id, **kwargs))
+            task = asyncio.create_task(
+                self._extract_impl(url, channel_id=channel_id, **extra_kwargs, **kwargs)
+            )
             self._inflight_extract_tasks[channel_key] = task
             try:
                 result = await task
@@ -1641,7 +1770,12 @@ class DLStreamsExtractor(BaseExtractor):
                     self._inflight_extract_tasks.pop(channel_key, None)
         return result
 
-    async def _extract_impl(self, url: str, channel_id: str, **kwargs) -> Dict[str, Any]:
+    async def _extract_impl(
+        self, url: str, channel_id: str,
+        player_urls_override: list[str] | None = None,
+        page_referer: str | None = None,
+        **kwargs,
+    ) -> Dict[str, Any]:
         try:
             await self._get_session(url)
 
@@ -1649,7 +1783,11 @@ class DLStreamsExtractor(BaseExtractor):
             direct_error = None
             try:
                 logger.info("DLStreams: Attempting direct browser-less HTTP extraction for %s", f"premium{channel_id}")
-                direct_result = await self._extract_directly(url, channel_id)
+                direct_result = await self._extract_directly(
+                    url, channel_id,
+                    player_urls_override=player_urls_override,
+                    page_referer=page_referer,
+                )
                 if direct_result:
                     logger.info("DLStreams: Direct browser-less extraction succeeded for %s!", f"premium{channel_id}")
                     return direct_result
