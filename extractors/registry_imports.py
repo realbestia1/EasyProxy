@@ -62,8 +62,6 @@ _MODULES = (
     ("extractors.timstreams", ("TimStreamsExtractor",)),
     ("extractors.streamfree", ("StreamFreeExtractor",)),
     ("extractors.ppv", ("PPVExtractor",)),
-    ("extractors.ntv", ("NTVExtractor",)),
-    ("extractors.streamcorner", ("StreamcornerExtractor",)),
     ("extractors.abyss", ("AbyssExtractor",)),
     ("extractors.partite", ("PartiteExtractor",)),
 )

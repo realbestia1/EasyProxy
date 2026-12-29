@@ -48,7 +48,7 @@ The extractor-side contract lives in [`../extractors/AGENTS.md`](../extractors/A
 
 Some CDNs filter the TLS client (JA3/JA4), not the IP. This already bit us:
 
-- `*.indianservers.st` (ppv/ntv) rejects `node:https` with Node's default
+- `*.indianservers.st` (ppv) rejects `node:https` with Node's default
   ciphers, and rejects `undici` through a proxy. It accepts the explicit
   cipher list + `requestTls`:
   ```js
@@ -78,8 +78,8 @@ Some CDNs filter the TLS client (JA3/JA4), not the IP. This already bit us:
   no-op (tim-streams `window.sandDetect`).
 - Skip huge inline scripts (`> 200 KB`) that never return control: they are
   usually decoys.
-- Anti-tamper that validates `import.meta.url`/origin (streamcorner `ECTX`)
-  cannot run outside its origin: use the browser path instead of patching it.
+- Anti-tamper that validates `import.meta.url`/origin cannot run outside its
+  origin: use the browser path instead of patching it.
 
 ## 7. Ported third-party code
 

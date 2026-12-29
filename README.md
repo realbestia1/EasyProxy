@@ -150,12 +150,12 @@ Pasted profiles are auto-sanitized before the interface is created:
 
 
 ### 🧩 Trawl
-The Docker image bundles Trawl (Bun + Camoufox Firefox) and starts it on-demand when a Cloudflare/Turnstile gate is detected or Streamcorner needs a browser session. Once started it stays running until EasyProxy shuts down:
+The Docker image bundles Trawl (Bun + Camoufox Firefox) and starts it on-demand when a Cloudflare/Turnstile gate is detected. Once started it stays running until EasyProxy shuts down:
 * **On-Demand Persistent Process:** Launched on the first request that needs it and kept running until EasyProxy shuts down.
 * **Automatic Browser Pool:** Browsers stay cold/sleeping until requests wake them on demand (cold boot). Pool size is computed from effective/cgroup RAM (~512 MiB reserved for OS/app plus 768 MiB per browser, minimum `1`, capped by `TRAWL_BROWSER_POOL_MAX`, default `8` in Docker and `2` in native installs); set `TRAWL_BROWSER_POOL_SIZE` to a positive integer (or `auto`) to force a value. Idle browsers retire after `TRAWL_BROWSER_IDLE_TIMEOUT_MS` (default `30000`, `0` disables retirement). Named sessions queue up to `TRAWL_BROWSER_SESSION_MAX_ENTRIES` (default `max(16, pool)`).
 * **Route Integration:** Inherits the currently selected proxy or WARP route.
 * **Session Handover:** Automatically captures and applies the resulting cookies and User-Agent.
-* **Turnstile-Gated Players & Streamcorner:** DLStreams premium/player gates, Sportsonline gated streams and Streamcorner's worker-gated embed are solved with Trawl.
+* **Turnstile-Gated Players:** DLStreams premium/player gates and Sportsonline gated streams are solved with Trawl.
 * **Fail-Closed Security:** If WARP is active and the solver route is unavailable, requests fail closed rather than falling back to a direct connection.
 
 Outside Docker, Trawl is installed natively in `<config dir>/trawl`: automatically by `EasyProxy.exe` on Windows x64 and by the setup/update script on 64-bit Termux (about 1.5 GB to download, about 5 GB free required). From a source checkout on Linux run `python -m services.trawl_install`. Set `TRAWL_URL` to use an external instance instead; EasyProxy will not spawn or manage the local process in that mode.

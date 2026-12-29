@@ -27,8 +27,8 @@ const TIMEOUT_MS = 30000;
 // API domain failover chain - tried in order until one answers.
 const API_DOMAINS = ['ppv.tj', 'ppvs.pk', 'ppv.rw', 'ppv.ms', 'ppv.bi', 'ppv.ug'];
 
-// ntv.cx (same provider) already hands out the final embed URL, so its API
-// response can be passed straight in and the ppv API lookup is skipped.
+// Callers that already have the final embed URL can pass it straight in and
+// the ppv API lookup is skipped.
 const EMBED_HOST = 'streamer.st';
 
 const WASM_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ppv');
@@ -115,7 +115,7 @@ function embedFromSource(source) {
   return { origin: u.origin, path: u.pathname.slice(prefix.length) };
 }
 
-// ntv.cx passes the embed URL/path directly: no ppv API lookup needed.
+// Passed-in embed URL/path skips the ppv API lookup.
 function embedFromInput(eventUrl) {
   const raw = String(eventUrl || '').trim();
   if (!raw) return null;
