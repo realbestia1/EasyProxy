@@ -119,6 +119,55 @@ start_wireproxy() {
     echo "Started wireproxy (pid ${pid}) on ${SOCKS_BIND}."
 }
 
+next_warp_port() {
+    idx=0
+    if [ -r "${TUNNEL_DIR}/warp_port_idx" ]; then
+        idx=$(tr -dc '0-9' < "${TUNNEL_DIR}/warp_port_idx")
+        idx=${idx:-0}
+    fi
+    mkdir -p "$TUNNEL_DIR"
+    printf '%s\n' $(( (idx + 1) % 4 )) > "${TUNNEL_DIR}/warp_port_idx"
+}
+
+# Wait up to 5s for a handshake reply to the latest start. A log without any
+# handshake line (non-verbose build) says nothing, so it counts as success.
+handshake_answered() {
+    i=0
+    while [ "$i" -lt 5 ]; do
+        state=$(awk '/^=== wireproxy start/ { s = "" }
+            /Sending handshake initiation/ && s == "" { s = "sent" }
+            /Received handshake response/ { s = "ok" }
+            END { print s }' "$LOG_FILE" 2>/dev/null)
+        [ "$state" = "ok" ] && return 0
+        sleep 1
+        i=$((i + 1))
+    done
+    [ "$state" != "sent" ]
+}
+
+# Some networks drop part of the WARP UDP ports: move on at once instead of
+# staying offline until the next reconnect.
+start_tunnel() {
+    if pid=$(read_pid) && pid_is_wireproxy "$pid"; then
+        echo "wireproxy already running (pid ${pid})."
+        return 0
+    fi
+    start_wireproxy || return 1
+    grep -q '^Endpoint = engage\.cloudflareclient\.com:' "$CONFIG_FILE" || return 0
+    tries=1
+    while ! handshake_answered; do
+        if [ "$tries" -ge 4 ]; then
+            echo "No WARP port answered the handshake." >&2
+            return 0
+        fi
+        echo "No handshake on $(sed -n 's/^Endpoint = //p' "$WIREPROXY_CONFIG"); trying the next WARP port." >&2
+        next_warp_port
+        stop_wireproxy
+        start_wireproxy || return 1
+        tries=$((tries + 1))
+    done
+}
+
 stop_wireproxy() {
     pid=$(read_pid 2>/dev/null || true)
     if [ -z "$pid" ] || ! pid_is_wireproxy "$pid"; then
@@ -227,21 +276,15 @@ show_logs() {
 
 case "${1:-status}" in
     start)
-        start_wireproxy
+        start_tunnel
         ;;
     stop)
         stop_wireproxy
         ;;
     restart)
-        idx=0
-        if [ -r "${TUNNEL_DIR}/warp_port_idx" ]; then
-            idx=$(tr -dc '0-9' < "${TUNNEL_DIR}/warp_port_idx")
-            idx=${idx:-0}
-        fi
-        mkdir -p "$TUNNEL_DIR"
-        printf '%s\n' $(( (idx + 1) % 4 )) > "${TUNNEL_DIR}/warp_port_idx"
+        next_warp_port
         stop_wireproxy || true
-        start_wireproxy
+        start_tunnel
         ;;
     probe)
         probe_relay

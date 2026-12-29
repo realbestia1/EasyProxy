@@ -529,14 +529,24 @@ class HLSProxyCoreMixin:
                 f"error={type(exc).__name__}{suffix}{down_log}"
             )
 
-    async def _probe_warp_external(self, timeout_sec: float = 10.0) -> tuple[bool, str]:
+    async def _probe_warp_external(self) -> tuple[bool, str]:
+        """Fail only when two unrelated hosts are unreachable through WARP.
+
+        Under load single connections stall for ~10s on a working tunnel, and a
+        restart drops every active stream.
+        """
+        healthy, reason = await self._probe_warp_host("https://www.google.com/generate_204")
+        if not healthy:
+            healthy, reason = await self._probe_warp_host("https://captive.apple.com/")
+        return healthy, reason
+
+    async def _probe_warp_host(self, url: str, timeout_sec: float = 10.0) -> tuple[bool, str]:
         """Reach a non-Cloudflare host through WARP.
 
         A degraded wireproxy keeps answering cdn-cgi/trace quickly while every
         other new connection stalls ~12s in the handshake, so the trace probe
         alone never triggers a reconnect.
         """
-        url = "https://www.google.com/generate_204"
         started = time.monotonic()
 
         async def fetch():
@@ -749,7 +759,8 @@ class HLSProxyCoreMixin:
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=20)
+                # Trying all four WARP ports takes about 30s.
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=45)
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
