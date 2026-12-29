@@ -396,15 +396,13 @@ class DLStreamsExtractor(BaseExtractor):
     PIN_RETRIES = 2
     PIN_RETRY_DELAY = 2.0
     PIN_ATTEMPT_BUDGET = 15.0
-    # The Cloudflare Turnstile gate on the premium player (dembed.st) can fail
-    # in the automated browser ("Verification failed. Reload the page."). One
-    # bounded attempt keeps a broken gate from burning the whole extraction
-    # budget and minutes of zapping before falling back to a working player.
-    PREMIUM_SOLVE_TIMEOUT_SECONDS = 30.0
-    # Once the gate fails on a route, retry the browser solve only after this
-    # backoff: while it is in force the premium candidates are not tried first
-    # and the solve is skipped on that route so fast players run immediately.
-    PREMIUM_GATE_BACKOFF_SECONDS = 300.0
+    # The Cloudflare Turnstile gate on the premium player (dembed.st) can take
+    # 20-45s on WARP or a cold Trawl browser; a 30s cap failed the solve and
+    # put every premium channel into backoff instead of just running slow.
+    PREMIUM_SOLVE_TIMEOUT_SECONDS = 60.0
+    # Once the gate fails on a route, retry the browser solve after a short
+    # backoff instead of locking premium channels out for five minutes.
+    PREMIUM_GATE_BACKOFF_SECONDS = 60.0
     _premium_gate_down_until: dict[str, float] = {}
 
     def __init__(self, request_headers: dict = None, proxies: list = None, bypass_warp: bool = False):
