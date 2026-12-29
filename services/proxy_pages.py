@@ -30,7 +30,7 @@ from config import (
 # Background speedtest job state (single run at a time; polled by the panel).
 _SPEEDTEST_STATE = {"running": False, "results": None, "error": None}
 # Background extractor-test job state (single run at a time; polled by the panel).
-_EXTRACTOR_TEST_STATE = {"running": False, "results": None, "skipped": None, "error": None}
+_EXTRACTOR_TEST_STATE = {"running": False, "results": None, "skipped": None, "error": None, "target": None}
 
 
 def _proxy_route_key(proxy_url: str):
@@ -912,22 +912,50 @@ class HLSProxyPagesMixin:
 
     @admin_guard
     async def handle_admin_api_test_extractors(self, request):
-        """Start the extractor test as a background job (a full run takes minutes)."""
+        """Start the extractor test as a background job (full run or one extractor)."""
+        extractor = (request.query.get("extractor") or "").strip()
+        custom_url = (request.query.get("url") or "").strip()
+        if custom_url and not extractor:
+            return web.json_response({"error": "url requires extractor"}, status=400)
+        if extractor:
+            if extractor not in self._get_available_extractors():
+                return web.json_response({"error": f"Unknown extractor: {extractor}"}, status=400)
+            if custom_url:
+                try:
+                    parsed = urllib.parse.urlparse(custom_url)
+                    valid_url = (
+                        parsed.scheme.lower() in ("http", "https")
+                        and bool(parsed.hostname)
+                        and not any(ch.isspace() for ch in custom_url)
+                    )
+                except ValueError:
+                    valid_url = False
+                if not valid_url:
+                    return web.json_response({"error": "Invalid URL: must be http(s) with a host"}, status=400)
         if _EXTRACTOR_TEST_STATE["running"]:
             return web.json_response({"status": "running"})
-        _EXTRACTOR_TEST_STATE.update(running=True, results=None, skipped=None, error=None)
-        asyncio.create_task(self._run_extractor_test_job(dict(request.headers)))
+        _EXTRACTOR_TEST_STATE.update(
+            running=True, results=None, skipped=None, error=None,
+            target=extractor or None,
+        )
+        asyncio.create_task(self._run_extractor_test_job(
+            dict(request.headers), extractor=extractor or None, custom_url=custom_url or None
+        ))
         return web.json_response({"status": "started"})
 
     @admin_guard
     async def handle_admin_api_test_extractors_status(self, request):
         if _EXTRACTOR_TEST_STATE["running"]:
-            return web.json_response({"status": "running"})
+            return web.json_response({
+                "status": "running",
+                "target": _EXTRACTOR_TEST_STATE["target"],
+            })
         return web.json_response({
             "status": "done",
             "results": _EXTRACTOR_TEST_STATE["results"] or [],
             "skipped": _EXTRACTOR_TEST_STATE["skipped"] or [],
             "error": _EXTRACTOR_TEST_STATE["error"],
+            "target": _EXTRACTOR_TEST_STATE["target"],
         })
 
     # Extractors that launch a browser (Turnstile solver) and can exhaust the RAM
@@ -961,34 +989,47 @@ class HLSProxyPagesMixin:
             return 2, []
         return 5, []
 
-    async def _run_extractor_test_job(self, headers):
+    async def _run_extractor_test_job(self, headers, extractor=None, custom_url=None):
         from extractors.test_urls import REMOTE_TEST_URLS_URL
 
         try:
             urls = {}
-            try:
-                async with ClientSession(timeout=ClientTimeout(total=10)) as session:
-                    async with session.get(REMOTE_TEST_URLS_URL) as resp:
-                        if resp.status != 200:
-                            raise RuntimeError(f"gist HTTP {resp.status}")
-                        remote = await resp.json(content_type=None)
-                        if not isinstance(remote, dict):
-                            raise RuntimeError("gist JSON is not an object")
-                        urls = {
-                            k: v for k, v in remote.items()
-                            if isinstance(v, str)
-                        }
-            except Exception as e:
-                logger.warning("Test URL gist fetch failed: %s", e)
-                _EXTRACTOR_TEST_STATE["error"] = f"Could not load test URLs from gist: {e}"
-                return
+            if extractor and custom_url:
+                urls = {extractor: custom_url}
+            else:
+                try:
+                    async with ClientSession(timeout=ClientTimeout(total=10)) as session:
+                        async with session.get(REMOTE_TEST_URLS_URL) as resp:
+                            if resp.status != 200:
+                                raise RuntimeError(f"gist HTTP {resp.status}")
+                            remote = await resp.json(content_type=None)
+                            if not isinstance(remote, dict):
+                                raise RuntimeError("gist JSON is not an object")
+                            urls = {
+                                k: v for k, v in remote.items()
+                                if isinstance(v, str)
+                            }
+                except Exception as e:
+                    logger.warning("Test URL gist fetch failed: %s", e)
+                    _EXTRACTOR_TEST_STATE["error"] = f"Could not load test URLs from gist: {e}"
+                    return
 
-            configured = {k: u for k, u in urls.items() if u}
-            skipped = sorted(k for k, u in urls.items() if not u)
-            limit, low_memory_skipped = self._extractor_test_limits(configured)
-            for name in low_memory_skipped:
-                configured.pop(name, None)
-            skipped = sorted(set(skipped) | set(low_memory_skipped))
+            if extractor:
+                url = urls.get(extractor, "")
+                if not url:
+                    _EXTRACTOR_TEST_STATE["results"] = []
+                    _EXTRACTOR_TEST_STATE["skipped"] = [extractor]
+                    return
+                configured = {extractor: url}
+                skipped = []
+                limit = 1
+            else:
+                configured = {k: u for k, u in urls.items() if u}
+                skipped = sorted(k for k, u in urls.items() if not u)
+                limit, low_memory_skipped = self._extractor_test_limits(configured)
+                for name in low_memory_skipped:
+                    configured.pop(name, None)
+                skipped = sorted(set(skipped) | set(low_memory_skipped))
             results = []
             sem = asyncio.Semaphore(limit)
 

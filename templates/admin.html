@@ -352,6 +352,75 @@
             .container { padding: 1rem; }
             .speedtest-row { flex-direction: column; gap: 1rem; }
             .speedtest-info { min-width: auto; }
+            #tunnel-card h2 { flex-wrap: wrap; row-gap: 6px; }
+            #tunnel-card h2 .icon,
+            #tunnel-card h2 .badge { flex-shrink: 0; }
+            #tunnel-card #tunnel-binary-hint {
+                flex-basis: 100%;
+                margin-left: 0 !important;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+            #tunnel-card .help-text {
+                width: 100%;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+            #tunnel-card .row label {
+                width: 100%;
+                min-width: 0;
+            }
+            #tunnel-card .row input,
+            #tunnel-card .row select,
+            #tunnel-card #tunnel-named-fields input,
+            #tunnel-card #tunnel-named-fields select {
+                flex: none;
+                width: 100%;
+                min-width: 0;
+                max-width: none !important;
+            }
+            #tunnel-card .row .btn,
+            #tunnel-card #tunnel-named-fields .btn,
+            #tunnel-card #tunnel-clear-token-btn {
+                width: 100%;
+                justify-content: center;
+            }
+            #tunnel-card .row .toggle {
+                flex: 0 0 48px;
+                width: 48px;
+                align-self: flex-start;
+            }
+            #tunnel-card .tunnel-url-box {
+                align-items: stretch;
+                flex-direction: column;
+            }
+            #tunnel-card .tunnel-url-code {
+                flex: 1 1 100%;
+                width: 100%;
+                min-width: 0;
+                max-width: 100%;
+            }
+            #tunnel-card .tunnel-url-box .btn {
+                flex: 1 1 auto;
+                width: 100%;
+                justify-content: center;
+            }
+            #tunnel-card .tunnel-warning,
+            #tunnel-card .tunnel-logs,
+            #tunnel-card .tunnel-warning span {
+                max-width: 100%;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+            #single-extractor-select,
+            #single-extractor-url,
+            #single-extractor-test-btn {
+                flex: 1 1 100%;
+                width: 100%;
+                min-width: 0;
+                max-width: none !important;
+            }
+            #single-extractor-test-btn { justify-content: center; }
         }
         ::-webkit-scrollbar { width: 8px; }
         ::-webkit-scrollbar-track { background: var(--bg-secondary); }
@@ -464,7 +533,15 @@
             <h2><span class="icon">🧪</span> Extractor Health Check</h2>
             <p class="help-text">Runs every extractor against a real sample link from <code>extractors/extractor_test_urls.json</code>; empty ones are skipped.</p>
             <p class="help-text">If an extractor fails, first try assigning a proxy to it under <strong>Per-Extractor Proxies</strong> (some hosts are geo/IP blocked). Only if it still fails after that, open an issue on <a href="https://github.com/realbestia1/EasyProxy/issues" target="_blank" rel="noopener">GitHub</a>.</p>
-            <button class="btn btn-primary btn-sm" onclick="runExtractorTests()" id="extractors-test-btn">🧪 Test Extractors</button>
+            <button class="btn btn-primary btn-sm" onclick="runExtractorTests()" id="extractors-test-btn" aria-label="Test all extractors">Test All Extractors</button>
+            <div class="add-row">
+                <select id="single-extractor-select" aria-label="Extractor to test">
+                    <option value="">Select extractor...</option>
+                </select>
+                <input type="text" id="single-extractor-url" placeholder="Optional URL (empty = sample link)" aria-label="Optional test URL">
+                <button class="btn btn-primary btn-sm" id="single-extractor-test-btn" onclick="runSingleExtractorTest()" aria-label="Test selected extractor">Test selected</button>
+            </div>
+            <div id="extractor-single-status" class="status" role="status" aria-live="polite"></div>
             <div id="extractors-test-result" class="speedtest-results" style="display:none;font-size:0.75rem;margin-top:12px"></div>
         </div>
 
@@ -748,6 +825,8 @@ let config = {};
 let extractorProxies = {};
 let sslOff = false;
 let extractorProxyMode = 'proxy';
+let extractorResultMap = {};
+let extractorSkippedResults = [];
 function formatSpeed(bytesPerSec) {
     if (!bytesPerSec || bytesPerSec <= 0) return '0 B/s';
     const k = 1024;
@@ -786,19 +865,20 @@ function renderSpeedtestResults(data) {
 
 function withAdminQuery(path) {
     const pw = new URLSearchParams(window.location.search).get('api_password');
-    return path + (pw ? '?api_password=' + encodeURIComponent(pw) : '');
+    return path + (pw ? (path.includes('?') ? '&' : '?') + 'api_password=' + encodeURIComponent(pw) : '');
 }
-async function pollAdminJob(url, resultEl, busyText) {
+async function pollAdminJob(url, resultEl, busyText, intervalMs) {
     const deadline = Date.now() + 15 * 60 * 1000;
     let data = null;
     const authUrl = withAdminQuery(url);
+    const delay = intervalMs || 2000;
     while (Date.now() < deadline) {
-        await new Promise(function(r) { setTimeout(r, 2000); });
+        await new Promise(function(r) { setTimeout(r, delay); });
         const resp = await fetch(authUrl);
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         data = await resp.json();
         if (data.status !== 'running') break;
-        resultEl.innerHTML = busyText;
+        if (resultEl) resultEl.innerHTML = busyText;
     }
     if (!data || data.status === 'running') throw new Error('timeout');
     return data;
@@ -853,11 +933,39 @@ function extractorLabel(name) {
     return EXTRACTOR_LABELS[name] || name;
 }
 
-function renderExtractorResults(data) {
+function populateSingleExtractorSelect(availableExtractors) {
+    const sel = document.getElementById('single-extractor-select');
+    if (!sel) return;
+    const previous = sel.value;
+    sel.innerHTML = '<option value="">Select extractor...</option>';
+    for (const name of [...availableExtractors].sort((a, b) => a.localeCompare(b))) {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = extractorLabel(name);
+        sel.appendChild(opt);
+    }
+    if (previous) sel.value = previous;
+}
+
+function setExtractorSingleStatus(message) {
+    const el = document.getElementById('extractor-single-status');
+    if (el) el.textContent = message || '';
+}
+
+function setExtractorTestBusy(busy) {
+    ['extractors-test-btn', 'single-extractor-test-btn'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = busy;
+    });
+    document.querySelectorAll('[data-retest-extractor]').forEach(function(btn) {
+        btn.disabled = busy;
+    });
+}
+
+function renderExtractorCards() {
     const result = document.getElementById('extractors-test-result');
-    result.style.display = 'block';
-    if (data.error) { result.innerHTML = 'Error: ' + escHtml(data.error); return; }
-    const rows = (data.results || []).map(function(r) {
+    const rows = Object.keys(extractorResultMap).map(function(name) {
+        const r = extractorResultMap[name];
         const cls = r.ok ? 'speedtest-card' : 'speedtest-card error';
         const icon = r.ok ? '✅' : '❌';
         const detail = r.ok
@@ -865,19 +973,94 @@ function renderExtractorResults(data) {
             : '<div style="color:var(--accent-error);font-size:0.7rem;word-break:break-all">' + escHtml((r.error || 'failed').replace(/https?:\/\/\S+/g, '🔗')) + '</div>';
         return '<div class="' + cls + '">' +
             '<div style="font-weight:600;font-size:0.8rem;margin-bottom:4px">' + icon + ' ' + escHtml(extractorLabel(r.extractor)) + '</div>' +
-            detail + '</div>';
+            detail +
+            '<button class="btn btn-sm" data-retest-extractor="' + escHtml(r.extractor) + '" onclick="retestExtractor(this.dataset.retestExtractor)" aria-label="Retest ' + escHtml(extractorLabel(r.extractor)) + '" style="margin-top:6px;padding:3px 10px;font-size:0.68rem;background:var(--surface);border:1px solid var(--border-primary);color:var(--text-secondary);white-space:nowrap">Retest</button>' +
+            '</div>';
     }).join('');
-    const skipped = (data.skipped || []).length
-        ? '<div style="grid-column:1/-1;color:var(--text-muted);font-size:0.7rem">Skipped (no link): ' + data.skipped.map(x => escHtml(extractorLabel(x))).join(', ') + '</div>'
+    const skipped = extractorSkippedResults.length
+        ? '<div style="grid-column:1/-1;color:var(--text-muted);font-size:0.7rem">Skipped (no link): ' + extractorSkippedResults.map(function(x) { return escHtml(extractorLabel(x)); }).join(', ') + '</div>'
         : '';
+    if (!rows && !skipped) {
+        result.innerHTML = '';
+        result.style.display = 'none';
+        return;
+    }
+    result.style.display = 'block';
     result.innerHTML = '<div>' + rows + skipped + '</div>';
+}
+
+function renderExtractorResults(data) {
+    const result = document.getElementById('extractors-test-result');
+    const target = data.target || null;
+    if (!target) {
+        extractorResultMap = {};
+        extractorSkippedResults = data.skipped || [];
+        if (data.error) {
+            result.style.display = 'block';
+            result.innerHTML = 'Error: ' + escHtml(data.error);
+            return;
+        }
+    } else if (data.error) {
+        setExtractorSingleStatus('Error: ' + data.error);
+        return;
+    }
+    for (const r of (data.results || [])) {
+        if (r && r.extractor != null) extractorResultMap[r.extractor] = r;
+    }
+    renderExtractorCards();
+    if (target) {
+        const entry = extractorResultMap[target];
+        if (entry) {
+            setExtractorSingleStatus((entry.ok ? 'Done: ' : 'Failed: ') + extractorLabel(target));
+        } else if ((data.skipped || []).includes(target)) {
+            setExtractorSingleStatus('Skipped (no link): ' + extractorLabel(target));
+        }
+    }
+}
+
+async function retestExtractor(name) {
+    const entry = extractorResultMap[name];
+    if (!entry) return;
+    await runSingleExtractorTest(name, entry.url || '');
+}
+
+async function runSingleExtractorTest(extractor, customUrl) {
+    const singleBtn = document.getElementById('single-extractor-test-btn');
+    const select = document.getElementById('single-extractor-select');
+    const urlInput = document.getElementById('single-extractor-url');
+    if (singleBtn && singleBtn.disabled) return;
+    const name = extractor || (select ? select.value : '');
+    if (!name) {
+        setExtractorSingleStatus('Error: select an extractor first');
+        return;
+    }
+    const url = customUrl !== undefined ? customUrl : (urlInput ? urlInput.value.trim() : '');
+    const label = extractorLabel(name);
+    const path = '/api/admin/extractors/test?extractor=' + encodeURIComponent(name) +
+        (url ? '&url=' + encodeURIComponent(url) : '');
+    setExtractorTestBusy(true);
+    setExtractorSingleStatus('Testing ' + label + (url ? ' (custom URL)' : '') + '...');
+    try {
+        const resp = await fetch(withAdminQuery(path), { method: 'POST' });
+        if (!resp.ok) {
+            const payload = await resp.json().catch(function() { return {}; });
+            throw new Error(payload.error || ('HTTP ' + resp.status));
+        }
+        const data = await pollAdminJob(path, null, 'Testing ' + label + '...', 500);
+        renderExtractorResults(data);
+    } catch (e) {
+        setExtractorSingleStatus('Error: ' + e.message);
+    } finally {
+        setExtractorTestBusy(false);
+    }
 }
 
 async function runExtractorTests() {
     const btn = document.getElementById('extractors-test-btn');
     if (btn.disabled) return;
     const result = document.getElementById('extractors-test-result');
-    btn.disabled = true;
+    setExtractorSingleStatus('');
+    setExtractorTestBusy(true);
     btn.innerHTML = 'Testing...';
     result.style.display = 'block';
     result.innerHTML = 'Running extractor tests...';
@@ -887,8 +1070,8 @@ async function runExtractorTests() {
     } catch (e) {
         result.innerHTML = 'Error: ' + escHtml(e.message);
     } finally {
-        btn.disabled = false;
-        btn.innerHTML = 'Test Extractors';
+        setExtractorTestBusy(false);
+        btn.innerHTML = 'Test All Extractors';
     }
 }
 
@@ -896,22 +1079,39 @@ async function runExtractorTests() {
 async function initExtractorTests() {
     const btn = document.getElementById('extractors-test-btn');
     const result = document.getElementById('extractors-test-result');
+    populateSingleExtractorSelect(config.available_extractors || []);
+    let singleTarget = null;
     try {
         const resp = await fetch(withAdminQuery('/api/admin/extractors/test'));
         if (!resp.ok) return;
         const data = await resp.json();
         if (data.status === 'running') {
-            btn.disabled = true;
+            singleTarget = data.target || null;
+            setExtractorTestBusy(true);
             result.style.display = 'block';
-            result.innerHTML = 'Testing extractors...';
-            renderExtractorResults(await pollAdminJob('/api/admin/extractors/test', result, 'Testing extractors... (can take a few minutes)'));
-        } else if ((data.results && data.results.length) || data.error) {
+            if (singleTarget) {
+                setExtractorSingleStatus('Testing ' + extractorLabel(singleTarget) + '...');
+            } else {
+                result.innerHTML = 'Testing extractors...';
+            }
+            renderExtractorResults(await pollAdminJob(
+                '/api/admin/extractors/test',
+                singleTarget ? null : result,
+                singleTarget ? ('Testing ' + extractorLabel(singleTarget) + '...') : 'Testing extractors... (can take a few minutes)',
+                singleTarget ? 500 : 2000
+            ));
+        } else if ((data.results && data.results.length) || data.error || (data.skipped && data.skipped.length)) {
             renderExtractorResults(data);
         }
     } catch (e) {
-        result.style.display = 'block';
-        result.innerHTML = 'Error: ' + escHtml(e.message);
+        if (singleTarget) {
+            setExtractorSingleStatus('Error: ' + e.message);
+        } else {
+            result.style.display = 'block';
+            result.innerHTML = 'Error: ' + escHtml(e.message);
+        }
     } finally {
+        setExtractorTestBusy(false);
         btn.disabled = false;
     }
 }
@@ -997,6 +1197,7 @@ async function loadConfig() {
         extractorProxies = config.extractor_proxies || {};
         renderExtractorProxies();
         populateExtractorSelect(config.available_extractors || []);
+        populateSingleExtractorSelect(config.available_extractors || []);
         renderWarpOffToggles(config.available_extractors || [], config.warp_off_extractors || []);
         renderProxyOffToggles(config.available_extractors || [], config.proxy_off_extractors || []);
         renderMaxResToggles(config.available_extractors || [], config.max_res_extractors || []);
