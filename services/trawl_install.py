@@ -126,37 +126,47 @@ async def _install_engine() -> None:
 
 async def _install_browser() -> None:
     """Let the runtime download, verify and activate its own browser (~1.3 GB, resumable)."""
-    process = await asyncio.create_subprocess_exec(
-        str(_SERVER), "--manage", "--progress", "--watch-parent",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-    )
-    result = asyncio.create_task(process.stdout.read())
-    try:
-        request = {"action": "installBrowser", "home": str(HOME), "resume": True}
-        # stdin stays open: closing it tells the runtime that its parent is gone.
-        process.stdin.write(json.dumps(request).encode() + b"\n")
-        await process.stdin.drain()
-        async for line in process.stderr:
+    for attempt in range(1, 5):
+        try:
+            process = await asyncio.create_subprocess_exec(
+                str(_SERVER), "--manage", "--progress", "--watch-parent",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            result = asyncio.create_task(process.stdout.read())
             try:
-                step = json.loads(line)
-            except ValueError:
-                continue
-            total = step.get("total")
-            percent = f" {step.get('completed', 0) * 10 // total * 10}%" if total else ""
-            _report(f"browser {step.get('phase')}{percent}")
-        output = (await result).decode(errors="replace").strip()
-        await process.wait()
-    finally:
-        result.cancel()
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-    reply = json.loads(output.splitlines()[-1]) if output else {}
-    if not reply.get("ok"):
-        raise RuntimeError(reply.get("error") or f"installazione browser fallita (exit={process.returncode})")
+                request = {"action": "installBrowser", "home": str(HOME), "resume": True}
+                # stdin stays open: closing it tells the runtime that its parent is gone.
+                process.stdin.write(json.dumps(request).encode() + b"\n")
+                await process.stdin.drain()
+                async for line in process.stderr:
+                    try:
+                        step = json.loads(line)
+                    except ValueError:
+                        continue
+                    total = step.get("total")
+                    percent = f" {step.get('completed', 0) * 10 // total * 10}%" if total else ""
+                    _report(f"browser {step.get('phase')}{percent}")
+                output = (await result).decode(errors="replace").strip()
+                await process.wait()
+            finally:
+                result.cancel()
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+                await asyncio.gather(result, return_exceptions=True)
+            reply = json.loads(output.splitlines()[-1]) if output else {}
+            if process.returncode or not reply.get("ok"):
+                raise RuntimeError(reply.get("error") or f"installazione browser fallita (exit={process.returncode})")
+            return
+        except Exception as exc:
+            if attempt == 4:
+                raise
+            _report("")
+            logger.warning("Trawl: browser non installato (tentativo %d/4): %s; riprovo tra %ds", attempt, exc, 2 ** attempt)
+            await asyncio.sleep(2 ** attempt)
 
 
 async def install() -> bool:
