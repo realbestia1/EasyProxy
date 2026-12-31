@@ -2,21 +2,14 @@
 # Optimized EasyProxy runtime
 # Compatible with AMD64 and ARM64 (Oracle VPS)
 
-# Trawl provider image (Bun + Camoufox). The EasyStreams overlay applies the
-# proxy-bound Tier 1 replay patches; Trawl's /v1 adapter filename is upstream.
-ARG TRAWL_IMAGE=ghcr.io/germondai/trawl:2.0.1
+# Trawl provider image (Bun + Camoufox). Official Trawl v2.1.0 already includes
+# the proxy-bound Tier 1 replay / httpReplay and sitewide reCAPTCHA fixes
+# (upstream PRs #365/#366), so no fork overlay is applied.
+ARG TRAWL_IMAGE=ghcr.io/germondai/trawl:2.1.0
 
 FROM node:26-bookworm-slim AS nodebin
 
 FROM ${TRAWL_IMAGE} AS trawl
-ARG TRAWL_OVERLAY_COMMIT=e77693be914fd69c04a33359e5d36f6f6d355c53
-RUN set -eux; \
-    base="https://raw.githubusercontent.com/realbestia1/trawl/${TRAWL_OVERLAY_COMMIT}/deploy/easystreams"; \
-    curl -fsSL "$base/orchestrator.ts" -o /app/packages/tiers/src/orchestrator.ts; \
-    curl -fsSL "$base/types-index.ts" -o /app/packages/types/src/index.ts; \
-    curl -fsSL "$base/validation.ts" -o /app/apps/api/src/validation.ts; \
-    curl -fsSL "$base/flaresolverr.ts" -o /app/apps/api/src/adapters/flaresolverr.ts; \
-    curl -fsSL "$base/detect.ts" -o /app/packages/tiers/src/utils/detect.ts
 
 FROM python:3.12-slim-bookworm
 

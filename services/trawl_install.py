@@ -25,12 +25,12 @@ from config_store import CONFIG_DIR
 
 logger = logging.getLogger(__name__)
 
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 _URL = "https://github.com/germondai/trawl/releases/download/v{version}/trawl-runtime-{target}.zip"
 _RUNTIMES = {
-    ("win32", "amd64"): ("win32-x64", "9c871d276ab6253993c94db1935ae6fea98f726ec17514f59b98db3b9bf0fa54"),
-    ("linux", "x86_64"): ("linux-x64", "53bfd7862bcf030ecbe04be221b55c511be9a7acf35e07da171c61501f37ee06"),
-    ("linux", "aarch64"): ("linux-arm64", "3e8bed9b879d5c23506a93b22c060bcaf38e84ec0a34826b031a2837b44c260f"),
+    ("win32", "amd64"): ("win32-x64", "017f26bf11565d5795f4a2d4dfe9e8bd3e3b65e0482ef3f7ffd4400c247ba963"),
+    ("linux", "x86_64"): ("linux-x64", "02bd3ee30c396d84cbf5062b719b284201b163840c6f0088f04fb8df763c12e7"),
+    ("linux", "aarch64"): ("linux-arm64", "cdbeb0b0657d094f2fc83500067946db73b0d73b3df26f991cd6a6cb16461475"),
 }
 _EXECUTABLES = ("trawl-server", "trawl-engine", "trawl-waf", "ffmpeg")
 
