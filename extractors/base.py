@@ -123,6 +123,13 @@ class BaseExtractor:
             self._forced_proxy, self._force_direct = None, False
         self._forced_proxy = _cfg.effective_forced_proxy(url, self._forced_proxy)
 
+    def _routing_result_fields(self) -> dict:
+        return {
+            "selected_proxy": self.last_used_proxy,
+            "force_direct": self._force_direct,
+            "bypass_warp": self.bypass_warp_active,
+        }
+
     async def _resolve_proxy(self, url: str | None = None) -> str | None:
         """Resolve the outbound proxy honoring _apply_routing_kwargs state."""
         if self._force_direct:

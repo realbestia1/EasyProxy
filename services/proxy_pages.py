@@ -661,6 +661,7 @@ class HLSProxyPagesMixin:
                 "/proxy/hls/manifest.m3u8": "Proxy HLS (compatibilità MFP) - ?d=<URL>",
                 "/proxy/mpd/manifest.m3u8": "Proxy MPD (compatibilità MFP) - ?d=<URL>",
                 "/proxy/manifest.m3u8": "Proxy Legacy - ?url=<URL>",
+                "/proxy/mega": "Decrypted progressive MEGA stream - ?d=<MEGA file link>",
                 "/key": "Proxy chiavi AES-128 - ?key_url=<URL>",  # ✅ NUOVO
                 "/playlist": "Playlist builder - ?url=<definizioni>",
                 "/builder": "Interfaccia web per playlist builder",

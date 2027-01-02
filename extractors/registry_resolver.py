@@ -402,6 +402,9 @@ _ENTRIES = (
            ),
            url_proxy="url", key_name="iptvorg",
            proxy_extractor_name="iptvorg"),
+    _Entry("mega", MegaExtractor, hosts=("mega",),
+           match=_rex(r"^https?://(?:www\.)?mega(?:\.co)?\.nz/(?:file/|#!|folder/|embed/)?", re.IGNORECASE),
+           url_proxy="url", key_name="mega", proxy_extractor_name="mega"),
 )
 
 _BY_NAME = {entry.name: entry for entry in _ENTRIES}

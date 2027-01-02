@@ -919,6 +919,46 @@
         "security": "__SECURITY__"
       }
     },
+    "/proxy/mega": {
+      "get": {
+        "summary": "MEGA stream proxy",
+        "description": "Decrypt and stream a public MEGA file link with Range support.",
+        "parameters": [
+          {
+            "name": "d",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "proxy",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Force the outbound route: torproxy (Tor), nordvpn (NordLynx), cwg (custom WireGuard), a full proxy URL, or off to bypass all configured proxies. Omit for automatic routing."
+          },
+          {
+            "name": "api_password",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Decrypted stream"
+          },
+          "206": {
+            "description": "Decrypted partial stream"
+          }
+        },
+        "security": "__SECURITY__"
+      }
+    },
     "/playlist": {
       "get": {
         "summary": "Build a playlist",

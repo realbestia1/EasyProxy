@@ -71,6 +71,7 @@ _MODULES = (
     ("extractors.futbolx", ("FutbolXExtractor",)),
     ("extractors.tvnow", ("TVNowExtractor",)),
     ("extractors.iptvorg", ("IptvOrgExtractor",)),
+    ("extractors.mega", ("MegaExtractor",)),
 )
 
 # Stand-ins used when extractors.ads is unavailable, so the ADS pattern users

@@ -497,8 +497,14 @@ class DLStreamsExtractor(BaseExtractor):
         self.bypass_warp_active = bypass_warp
         self._inflight_extract_tasks: dict = {}
 
+    def _player_preference_key(self, channel_id: str, requested_player: str = "") -> tuple:
+        # Keep explicit player requests separate; non-player entry pages
+        # (watch.php, etc.) share the channel/route default pin.
+        explicit = requested_player if requested_player in self._build_player_urls(channel_id) else ""
+        return (channel_id, explicit, self._route_key())
+
     def _pin_player(self, channel_id: str, candidate: str, requested_player: str = "") -> None:
-        key = (channel_id, requested_player or "", self._route_key())
+        key = self._player_preference_key(channel_id, requested_player)
         self._player_preference[key] = (candidate, time.monotonic())
 
     def _route_key(self) -> tuple:
@@ -539,9 +545,10 @@ class DLStreamsExtractor(BaseExtractor):
         # mid-playback changes the media sequence, the PIDs and the parameter
         # sets, which players report as "media sequence changed unexpectedly"
         # plus "non-existing SPS/PPS" and a frozen/green picture.
-        pinned = (self._player_preference.get((channel_id, requested_player, self._route_key())) or (None,))[0]
-        if not pinned and not requested_player:
-            pinned = (self._player_preference.get((channel_id, "", self._route_key())) or (None,))[0]
+        pinned = (
+            self._player_preference.get(self._player_preference_key(channel_id, requested_player))
+            or (None,)
+        )[0]
         if pinned in players and players[0] != pinned:
             # The pin is keyed by the requested player too: when it differs
             # from the explicit request, a previous extraction already found
@@ -1326,9 +1333,9 @@ class DLStreamsExtractor(BaseExtractor):
         seen_iframes: set[str] = set()
         
         requested_player = urlparse(url)._replace(query="", fragment="").geturl()
-        pin = self._player_preference.get((channel_id, requested_player, self._route_key()))
-        if not pin and not requested_player:
-            pin = self._player_preference.get((channel_id, "", self._route_key()))
+        pin = self._player_preference.get(
+            self._player_preference_key(channel_id, requested_player)
+        )
         sticky = (
             pin[0] if pin and time.monotonic() - pin[1] <= self.PIN_STICKY_SECONDS else None
         )

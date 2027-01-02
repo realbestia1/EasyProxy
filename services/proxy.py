@@ -10,12 +10,14 @@ from services.proxy_manifest import HLSProxyManifestHandlerMixin
 from services.proxy_pages import HLSProxyPagesMixin
 from services.proxy_streaming import HLSProxyStreamingMixin
 from services.proxy_dual import HLSProxyDualMixin
+from services.proxy_mega import HLSProxyMegaMixin
 
 class HLSProxy(
     HLSProxyDualMixin,
     HLSProxyCoreMixin,
     HLSProxyManifestHandlerMixin,
     HLSProxyExtractorHandlerMixin,
+    HLSProxyMegaMixin,
     HLSProxyLicenseHandlerMixin,
     HLSProxyDashMixin,
     HLSProxyStreamingMixin,

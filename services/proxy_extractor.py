@@ -365,6 +365,7 @@ class HLSProxyExtractorHandlerMixin:
                         "iptvorg",
                         "tvatlas (iptvorg)",
                         "globalfreetv (iptvorg)",
+                        "mega",
                     ],
                     "examples": [
                         f"{get_public_base_url(request)}/extractor/video?d=https://vavoo.to/channel/123",
@@ -393,6 +394,7 @@ class HLSProxyExtractorHandlerMixin:
                         f"{get_public_base_url(request)}/extractor/video.m3u8?host=futbolx&d=https://www.futbol-x.xyz/live/EVENT_URI_NAME",
                         f"{get_public_base_url(request)}/extractor/video.m3u8?host=tvnow&d=https://tvnow.st/watch/abc",
                         f"{get_public_base_url(request)}/extractor/video.m3u8?host=iptvorg&d=https://tvatlas.app/channel/BloombergTV.us",
+                        f"{get_public_base_url(request)}/extractor/video?host=mega&d=https://mega.nz/file/FILE_HANDLE#KEY",
                         f"{get_public_base_url(request)}/extractor/video?d=BASE64_STRING",
                     ],
                 }
@@ -626,7 +628,9 @@ class HLSProxyExtractorHandlerMixin:
             path_lower = urllib.parse.urlparse(stream_url).path.lower()
             is_direct_video = any(path_lower.endswith(ext) for ext in [".mp4", ".mkv", ".avi", ".mov", ".flv", ".wmv"])
 
-            if path_lower.endswith(".m3u8"):
+            if mediaflow_endpoint == "mega_proxy":
+                endpoint = "/proxy/mega"
+            elif path_lower.endswith(".m3u8"):
                 endpoint = "/proxy/hls/manifest.m3u8"
             elif mediaflow_endpoint == "proxy_stream_endpoint" or is_direct_video:
                 endpoint = "/proxy/stream"
@@ -696,6 +700,10 @@ class HLSProxyExtractorHandlerMixin:
                     "[PLAY] Redirecting %s manifest to the stable proxy URL",
                     extractor_key or "HLS",
                 )
+                return web.HTTPFound(full_proxy_url)
+
+            if redirect_stream and endpoint == "/proxy/mega":
+                logger.info("[PLAY] Redirecting MEGA stream to the stable proxy URL")
                 return web.HTTPFound(full_proxy_url)
 
             if redirect_stream and endpoint == "/proxy/mpd/manifest.m3u8":
