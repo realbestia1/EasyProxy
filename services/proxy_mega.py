@@ -19,7 +19,7 @@ from extractors.mega import (
     mega_ctr_cipher,
     mega_ctr_decrypt,
     parse_mega_api_response,
-    parse_mega_link,
+    parse_mega_link_details,
     parse_range_header,
 )
 from services.proxy_shared import (
@@ -37,7 +37,7 @@ from services.proxy_shared import (
 )
 
 _MEGA_G_TTL = 600.0
-_MEGA_G_CACHE: dict[str, tuple[float, dict]] = {}
+_MEGA_G_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
 _MEGA_CONTENT_TYPES = {
     ".mp4": "video/mp4",
     ".m4v": "video/mp4",
@@ -72,15 +72,17 @@ def _mega_error_response(status: int, message: str) -> web.Response:
 
 class HLSProxyMegaMixin:
 
-    async def _mega_api_fetch(self, session, handle: str) -> dict:
+    async def _mega_api_fetch(
+        self, session, handle: str, folder_id: str | None = None
+    ) -> dict:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
         try:
             async with session.post(
-                mega_api_url(handle),
-                json=mega_api_request_body(handle),
+                mega_api_url(handle, folder_id=folder_id),
+                json=mega_api_request_body(handle, folder_id=folder_id),
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
@@ -99,18 +101,22 @@ class HLSProxyMegaMixin:
             raise MegaApiError("MEGA API unavailable", 503)
         return parse_mega_api_response(payload)
 
-    async def _mega_resolve_file(self, session, handle: str, force_refresh: bool = False) -> dict:
+    async def _mega_resolve_file(
+        self, session, handle: str, force_refresh: bool = False,
+        folder_id: str | None = None,
+    ) -> dict:
         now = time.monotonic()
-        cached = _MEGA_G_CACHE.get(handle)
+        cache_key = (handle, folder_id or "")
+        cached = _MEGA_G_CACHE.get(cache_key)
         if cached and not force_refresh and cached[0] > now:
             return cached[1]
-        info = await self._mega_api_fetch(session, handle)
+        info = await self._mega_api_fetch(session, handle, folder_id=folder_id)
         entry = {
             "g": str(info.get("g") or ""),
             "s": int(info.get("s") or 0),
             "at": info.get("at") or "",
         }
-        _MEGA_G_CACHE[handle] = (now + _MEGA_G_TTL, entry)
+        _MEGA_G_CACHE[cache_key] = (now + _MEGA_G_TTL, entry)
         if len(_MEGA_G_CACHE) > 128:
             for key, (expires, _) in list(_MEGA_G_CACHE.items()):
                 if expires <= now:
@@ -175,7 +181,10 @@ class HLSProxyMegaMixin:
         if not mega_link:
             return _mega_error_response(400, "Missing 'd' parameter")
         try:
-            handle, key_b64 = parse_mega_link(mega_link)
+            details = parse_mega_link_details(mega_link)
+            handle = details["handle"]
+            key_b64 = details["key_b64"]
+            folder_id = details["folder_id"]
             aes_key, counter_base = derive_mega_aes(key_b64)
         except ExtractorError as exc:
             return _mega_error_response(400, str(exc))
@@ -219,7 +228,9 @@ class HLSProxyMegaMixin:
                 session_key=stream_key,
                 force_direct=force_direct,
             )
-            info = await self._mega_resolve_file(api_session, handle)
+            info = await self._mega_resolve_file(
+                api_session, handle, folder_id=folder_id
+            )
             size = max(0, int(info.get("s") or 0))
             attrs = decrypt_mega_attributes(info.get("at"), aes_key)
             content_type = _mega_content_type(attrs)
@@ -323,7 +334,8 @@ class HLSProxyMegaMixin:
                     return _mega_error_response(503, f"MEGA upstream connection failed: {exc}")
                 if refresh_g:
                     info = await self._mega_resolve_file(
-                        api_session, handle, force_refresh=True
+                        api_session, handle, force_refresh=True,
+                        folder_id=folder_id,
                     )
                     continue
         except MegaApiError as exc:

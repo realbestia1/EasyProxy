@@ -53,8 +53,8 @@ def _decode_mega_key(key_b64: str) -> bytes:
     return key
 
 
-def parse_mega_link(url: str) -> tuple[str, str]:
-    """Return (handle, key_b64) for a public MEGA file link."""
+def parse_mega_link_details(url: str) -> dict:
+    """Return handle, key_b64 and optional folder_id for a MEGA file link."""
     raw = str(url or "").strip()
     try:
         parsed = urllib.parse.urlsplit(raw)
@@ -79,9 +79,25 @@ def parse_mega_link(url: str) -> tuple[str, str]:
         raise ExtractorError("Unsupported MEGA link")
     if not _HANDLE_RE.fullmatch(handle or ""):
         raise ExtractorError("Invalid MEGA file handle")
+    n_values = [
+        value
+        for name, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if name == "n"
+    ]
+    if len(n_values) > 1:
+        raise ExtractorError("Duplicate MEGA folder id")
+    folder_id = n_values[0] if n_values else None
+    if folder_id is not None and not _HANDLE_RE.fullmatch(folder_id):
+        raise ExtractorError("Invalid MEGA folder handle")
     key_b64 = str(key_b64 or "").strip()
     _decode_mega_key(key_b64)
-    return handle, key_b64
+    return {"handle": handle, "key_b64": key_b64, "folder_id": folder_id}
+
+
+def parse_mega_link(url: str) -> tuple[str, str]:
+    """Return (handle, key_b64) for a public MEGA file link."""
+    details = parse_mega_link_details(url)
+    return details["handle"], details["key_b64"]
 
 
 def derive_mega_aes(handle_key_b64: str) -> tuple[bytes, int]:
@@ -201,17 +217,27 @@ def mega_error_message(code: int) -> str:
     return "MEGA temporarily unavailable"
 
 
-def mega_api_request_body(handle: str) -> list[dict]:
+def mega_api_request_body(handle: str, folder_id: str | None = None) -> list[dict]:
+    if folder_id:
+        return [{"a": "g", "g": 1, "n": handle}]
     return [{"a": "g", "g": 1, "p": handle}]
 
 
-def mega_api_url(handle: str, request_id: int | None = None) -> str:
+def mega_api_url(
+    handle: str, request_id: int | None = None, folder_id: str | None = None
+) -> str:
     rid = random.randint(0, 2**31 - 1) if request_id is None else int(request_id)
-    return f"{MEGA_API}?id={rid}&n={urllib.parse.quote(str(handle), safe='')}"
+    context = folder_id or handle
+    return f"{MEGA_API}?id={rid}&n={urllib.parse.quote(str(context), safe='')}"
 
 
-def mega_api_request(handle: str, request_id: int | None = None) -> tuple[str, list[dict]]:
-    return mega_api_url(handle, request_id), mega_api_request_body(handle)
+def mega_api_request(
+    handle: str, request_id: int | None = None, folder_id: str | None = None
+) -> tuple[str, list[dict]]:
+    return (
+        mega_api_url(handle, request_id, folder_id=folder_id),
+        mega_api_request_body(handle, folder_id=folder_id),
+    )
 
 
 def parse_mega_api_response(payload) -> dict:
@@ -236,9 +262,13 @@ class MegaExtractor(BaseExtractor):
 
     async def extract(self, url: str, **kwargs) -> dict:
         self._apply_routing_kwargs(url, kwargs)
-        handle, key_b64 = parse_mega_link(url)
+        details = parse_mega_link_details(url)
+        handle = details["handle"]
+        key_b64 = details["key_b64"]
+        folder_id = details["folder_id"]
+        query = f"?n={folder_id}" if folder_id else ""
         return {
-            "destination_url": f"https://mega.nz/file/{handle}#{key_b64}",
+            "destination_url": f"https://mega.nz/file/{handle}{query}#{key_b64}",
             "request_headers": {"User-Agent": self.base_headers["User-Agent"]},
             "mediaflow_endpoint": "mega_proxy",
             **self._routing_result_fields(),
