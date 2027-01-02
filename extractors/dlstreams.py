@@ -34,6 +34,73 @@ from extractors import dlstreams_embed
 logger = logging.getLogger(__name__)
 
 
+def _read_pes_timestamp(data: bytes, index: int) -> int | None:
+    if index + 5 > len(data):
+        return None
+    b = data[index:index + 5]
+    return (
+        (((b[0] >> 1) & 0x07) << 30)
+        | (b[1] << 22)
+        | ((b[2] >> 1) << 15)
+        | (b[3] << 7)
+        | (b[4] >> 1)
+    )
+
+
+def _ts_timestamp_anomaly(data: bytes) -> str | None:
+    """Detect obviously broken video PTS/DTS timestamps in aligned TS bytes.
+
+    Returns a short reason when video PES timestamps are inconsistent, else
+    None (clean or inconclusive). Malformed/truncated/non-video packets are
+    ignored; PTS/DTS wrap at 33 bits is handled as signed deltas.
+    """
+    first_pts = None
+    min_rel = 0
+    max_rel = 0
+    for offset in range(0, len(data) - 187, 188):
+        packet = data[offset:offset + 188]
+        if packet[0] != 0x47:
+            continue
+        if packet[1] & 0x80 or packet[3] & 0xC0:
+            continue
+        if not packet[1] & 0x40 or not packet[3] & 0x10:
+            continue
+        start = 5 + packet[4] if packet[3] & 0x20 else 4
+        payload = packet[start:]
+        if len(payload) < 9 or payload[:3] != b"\x00\x00\x01":
+            continue
+        if not 0xE0 <= payload[3] <= 0xEF:
+            continue
+        if (payload[6] & 0xC0) != 0x80:
+            continue
+        flags = (payload[7] >> 6) & 0x03
+        if flags not in (2, 3):
+            continue
+        pts = _read_pes_timestamp(payload, 9)
+        if pts is None:
+            continue
+        if flags == 3:
+            dts = _read_pes_timestamp(payload, 14)
+            if dts is None:
+                continue
+            delta = (pts - dts) & _PTS_MASK
+            if delta >= (1 << 32):
+                delta -= _PTS_WRAP
+            if abs(delta) > _VIDEO_PTS_DTS_MAX_DELTA:
+                return f"PTS-DTS delta={delta} ticks ({abs(delta) / 90000:.1f}s)"
+        if first_pts is None:
+            first_pts = pts
+        rel = (pts - first_pts) & _PTS_MASK
+        if rel >= (1 << 32):
+            rel -= _PTS_WRAP
+        min_rel = min(min_rel, rel)
+        max_rel = max(max_rel, rel)
+    spread = max_rel - min_rel
+    if first_pts is not None and spread > _VIDEO_PTS_MAX_SPREAD:
+        return f"PTS spread={spread} ticks ({spread / 90000:.1f}s)"
+    return None
+
+
 def _is_tls_cert_error(exc: BaseException | None) -> bool:
     """True if an exception chain is an SSL certificate verification error."""
     seen: set[int] = set()
@@ -129,6 +196,13 @@ _VIDEO_PROBE_MARKERS = (
 # Only count decode_slice_header error when ffmpeg could not decode any frame
 # at all; on open-GOP live TS segments, pre-IDR P/B frames emit it harmlessly.
 _VIDEO_PROBE_NOFRAME_MARKERS = _VIDEO_PROBE_MARKERS + ("decode_slice_header error",)
+# A video PES with PTS far from DTS (B-frame reorder is < 1s) or a segment
+# whose PTS spans far more than its duration has broken timestamps: H.264 can
+# still decode, but players seek/AV-sync wrongly, so prefer a clean player.
+_VIDEO_PTS_DTS_MAX_DELTA = 5 * 90000
+_VIDEO_PTS_MAX_SPREAD = 60 * 90000
+_PTS_WRAP = 1 << 33
+_PTS_MASK = _PTS_WRAP - 1
 
 # --- premium edge playlist tokens (dembed.st / strmd.st player) -------------
 # The premium edge only answers a playlist request that carries BOTH an allowed
@@ -854,6 +928,13 @@ class DLStreamsExtractor(BaseExtractor):
                 ):
                     self._content_broken = True  # placeholder image, no TS inside
                     return False
+                anomaly = _ts_timestamp_anomaly(unwrapped)
+                if anomaly:
+                    logger.info(
+                        "DLStreams: video PTS timestamp anomaly on %s: %s",
+                        segment_url, anomaly,
+                    )
+                    self._ts_timestamp_broken = True
                 decodes = await self._ts_video_decodes(unwrapped)
                 self._content_broken = not decodes
                 return decodes
@@ -891,7 +972,15 @@ class DLStreamsExtractor(BaseExtractor):
                 self._content_broken = True
                 return False
             if video_found:
-                decodes = await self._ts_video_decodes(bytes(body))
+                ts_bytes = bytes(body)
+                anomaly = _ts_timestamp_anomaly(ts_bytes)
+                if anomaly:
+                    logger.info(
+                        "DLStreams: video PTS timestamp anomaly on %s: %s",
+                        segment_url, anomaly,
+                    )
+                    self._ts_timestamp_broken = True
+                decodes = await self._ts_video_decodes(ts_bytes)
                 self._content_broken = not decodes
                 return decodes
             return True
@@ -1135,6 +1224,7 @@ class DLStreamsExtractor(BaseExtractor):
         # Set when the player answers with content that cannot play (placeholder
         # image, no or undecodable video): unlike a timeout, a retry won't fix it.
         self._content_broken = False
+        self._ts_timestamp_broken = False
         self._last_validation_error = None
 
         def _timeout(default: float) -> float:
@@ -1380,6 +1470,7 @@ class DLStreamsExtractor(BaseExtractor):
             self._session_proxy = entry_proxy
             self.last_used_proxy = entry_proxy
             self._last_validation_error = None
+            self._ts_timestamp_broken = False
             is_pin = candidate == sticky
             if is_pin and pin_broken:
                 continue
@@ -1660,9 +1751,14 @@ class DLStreamsExtractor(BaseExtractor):
                     pin_broken = is_pin and getattr(self, "_content_broken", False)
                     continue
                 lag, load_ratio = self._last_health
-                rank = self._player_rank(lag, load_ratio)
+                ts_broken = getattr(self, "_ts_timestamp_broken", False)
+                rank = (
+                    (True, float("inf"))
+                    if ts_broken
+                    else self._player_rank(lag, load_ratio)
+                )
                 is_requested = bool(requested_player and candidate == requested_player)
-                if (
+                if not ts_broken and (
                     candidate == sticky
                     or is_requested
                     or (not rank[0] and rank[1] <= MAX_LIVE_LAG_SECONDS)
@@ -1673,12 +1769,18 @@ class DLStreamsExtractor(BaseExtractor):
                     )
                     self._pin_player(channel_id, candidate, requested_player=requested_player)
                     return self._build_result(stream_url, playback_headers)
-                logger.info(
-                    "DLStreams: %s alive but lag=%s load=%s, trying next player",
-                    candidate,
-                    "n/a" if lag is None else f"{lag:.0f}s",
-                    "n/a" if load_ratio is None else f"{load_ratio:.2f}",
-                )
+                if ts_broken:
+                    logger.info(
+                        "DLStreams: %s has broken video PTS timestamps, kept as fallback while trying other players",
+                        candidate,
+                    )
+                else:
+                    logger.info(
+                        "DLStreams: %s alive but lag=%s load=%s, trying next player",
+                        candidate,
+                        "n/a" if lag is None else f"{lag:.0f}s",
+                        "n/a" if load_ratio is None else f"{load_ratio:.2f}",
+                    )
                 if fallback is None or rank < fallback[0]:
                     fallback = (
                         rank, candidate, stream_url, playback_headers,
