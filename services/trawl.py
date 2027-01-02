@@ -394,7 +394,7 @@ class TrawlManager:
                 ),
                 "BROWSER_SESSION_MAX_ENTRIES": str(session_max_entries),
                 "BROWSER_COLD_BOOT": os.getenv("TRAWL_BROWSER_COLD_BOOT", "true"),
-                "BROWSER_ACQUIRE_TIMEOUT_MS": "30000",
+                "BROWSER_ACQUIRE_TIMEOUT_MS": "90000",
                 "BROWSER_RECYCLE_AFTER_CONTEXTS": "8",
                 "SCRAPE_MAX_TIMEOUT_MS": str(
                     max(self._int_env("TRAWL_SCRAPE_MAX_TIMEOUT_MS", 90000), max_timeout)
