@@ -2366,6 +2366,9 @@ class HLSProxyStreamingMixin:
                     )
                     segment_was_stripped = len(content_bytes) != original_len
 
+                if is_wrapped_image_segment and self._is_valid_ts(content_bytes):
+                    self._remember_image_segment(request, content_bytes)
+
                 if dual_video_track:
                     try:
                         content_bytes = await asyncio.to_thread(video_only, content_bytes, dual_video_track)

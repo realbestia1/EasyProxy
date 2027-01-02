@@ -7,6 +7,7 @@ import base64
 import json
 import math
 import shutil
+import ssl
 import time
 from datetime import datetime
 
@@ -31,6 +32,26 @@ from extractors.base import BaseExtractor, ExtractorError
 from extractors import dlstreams_embed
 
 logger = logging.getLogger(__name__)
+
+
+def _is_tls_cert_error(exc: BaseException | None) -> bool:
+    """True if an exception chain is an SSL certificate verification error."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, (ssl.SSLCertVerificationError, aiohttp.ClientConnectorCertificateError)):
+            return True
+        text = str(exc).lower()
+        if "certificate_verify_failed" in text or "certificate verify failed" in text:
+            return True
+        exc = (
+            getattr(exc, "os_error", None)
+            or getattr(exc, "certificate_error", None)
+            or exc.__cause__
+            or exc.__context__
+        )
+    return False
+
 
 _NTV_HOSTS = frozenset({"ntv.st", "ntv.cx", "ntvs.cx", "ntvstream.top", "ntvx.link"})
 _NTV_PAGE_RE = re.compile(r"^/(?:channel|watch)(?:/|$)", re.IGNORECASE)
@@ -1107,6 +1128,7 @@ class DLStreamsExtractor(BaseExtractor):
         # Set when the player answers with content that cannot play (placeholder
         # image, no or undecodable video): unlike a timeout, a retry won't fix it.
         self._content_broken = False
+        self._last_validation_error = None
 
         def _timeout(default: float) -> float:
             remaining = deadline - time.monotonic()
@@ -1197,7 +1219,16 @@ class DLStreamsExtractor(BaseExtractor):
             self._last_validated_manifest = current_body or master
             return True
         except Exception as e:
-            logger.warning("DLStreams: validation of %s failed: %s", stream_url, e, exc_info=True)
+            if _is_tls_cert_error(e):
+                self._last_validation_error = (
+                    "TLS certificate verification failed (possible ISP interception)"
+                )
+                logger.warning(
+                    "DLStreams: TLS certificate verification failed for %s: %s",
+                    stream_url, e,
+                )
+            else:
+                logger.warning("DLStreams: validation of %s failed: %s", stream_url, e, exc_info=True)
             return False
 
     def _build_result(self, stream_url: str, playback_headers: dict) -> Dict[str, Any]:
@@ -1341,6 +1372,7 @@ class DLStreamsExtractor(BaseExtractor):
             self.session = entry_session
             self._session_proxy = entry_proxy
             self.last_used_proxy = entry_proxy
+            self._last_validation_error = None
             is_pin = candidate == sticky
             if is_pin and pin_broken:
                 continue
@@ -1615,8 +1647,9 @@ class DLStreamsExtractor(BaseExtractor):
                 if not await self._is_stream_alive(
                     stream_session, stream_url, playback_headers, budget=budget, is_requested=is_requested
                 ):
+                    validation_error = getattr(self, "_last_validation_error", None)
                     logger.info("DLStreams: stream from %s is dead, trying next player", candidate)
-                    failures.append(f"{candidate}: stream dead/unplayable")
+                    failures.append(f"{candidate}: {validation_error or 'stream dead/unplayable'}")
                     pin_broken = is_pin and getattr(self, "_content_broken", False)
                     continue
                 lag, load_ratio = self._last_health
